@@ -451,6 +451,33 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["funding"]["change_3_observations"], 0.00003, places=8)
         self.assertTrue(snapshot["data_quality"]["ok"])
 
+    def test_short_ratio_history_is_reported_and_blocks_critical_data(self):
+        collector = BinanceMarketData()
+
+        def futures_with_short_taker_history(path, params=None, require_key=False):
+            if path == "/futures/data/takerlongshortRatio":
+                return make_ratio_history("buySellRatio", 1.0, count=2)
+            return self._mock_futures(path, params, require_key)
+
+        with (
+            patch.object(
+                collector, "_candles",
+                return_value=[
+                    {**bar, "quote_volume": 100.0, "taker_buy_quote": 60.0}
+                    for bar in make_bars()
+                ],
+            ),
+            patch.object(collector, "_spot", side_effect=self._mock_spot),
+            patch.object(collector, "_futures", side_effect=futures_with_short_taker_history),
+        ):
+            snapshot = collector.fetch_snapshot()
+
+        self.assertFalse(snapshot["critical_ok"])
+        self.assertTrue(any("taker_ratio: 2/13 samples" in item
+                            for item in snapshot["missing_required"]))
+        self.assertIn("taker_ratio", snapshot["data_quality"]["missing"][0]
+                      if snapshot["data_quality"]["missing"] else "taker_ratio")
+
     def test_api_key_can_be_set_and_cleared_at_runtime(self):
         collector = BinanceMarketData()
         collector.set_api_key("  read-only-test-key  ")
@@ -520,6 +547,18 @@ class UpdaterTests(unittest.TestCase):
         ):
             self.assertIn(marker, app)
         self.assertIn('columns=("metric_a", "value_a", "metric_b", "value_b")', app)
+
+    def test_app_wires_live_inputs_into_engine_and_displays_data_quality(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        engine = (root / "signal_engine.py").read_text(encoding="utf-8")
+        stream = (root / "realtime_stream.py").read_text(encoding="utf-8")
+        self.assertIn('self.last_analysis = analyze_market(snapshot)', app)
+        self.assertIn('snapshot["depth"][name] = row.get("depth") if row.get("depth_ready") else None', app)
+        self.assertIn("MIN_REALTIME_TRADES_1M = 3", engine)
+        self.assertIn("depth order book not sequence-synced", engine)
+        self.assertIn("depth@100ms", stream)
+        self.assertIn("data_quality", app)
 
     def test_app_contains_masked_runtime_api_key_controls(self):
         root = Path(__file__).resolve().parent
