@@ -9,6 +9,8 @@ ENGINE_ID = "BTC_LIQUIDITY_HUNTER_SIGNAL_ENGINE"
 ENGINE_VERSION = "1.0.0"
 MIN_ENTRY_SCORE = 76
 MIN_RR = 1.50
+MIN_REALTIME_TRADES_1M = 3
+MIN_REALTIME_TRADES_5M = 3
 
 
 def _num(value, default=None):
@@ -138,26 +140,164 @@ def _absorption(bars, direction, flow_delta):
     return buy_pressure and holds_level
 
 
+def _live_trade_quality(snapshot):
+    realtime = snapshot.get("realtime") or {}
+    markets = realtime.get("markets") or {}
+    issues = []
+    for name in ("spot", "futures"):
+        row = markets.get(name) or {}
+        if not row.get("trade_connected") or not row.get("trade_fresh"):
+            issues.append("%s trade stream disconnected or stale" % name.upper())
+        if row.get("trade_count_1m", 0) < MIN_REALTIME_TRADES_1M:
+            issues.append("%s realtime trades below %d in 1M" % (name.upper(), MIN_REALTIME_TRADES_1M))
+        if row.get("trade_count_5m", 0) < MIN_REALTIME_TRADES_5M:
+            issues.append("%s realtime trades below %d in 5M" % (name.upper(), MIN_REALTIME_TRADES_5M))
+        if row.get("delta_1m_quote") is None or row.get("delta_5m_quote") is None:
+            issues.append("%s realtime Delta sample unavailable" % name.upper())
+    return {"ok": len(issues) == 0, "issues": issues}
+
+
+def _live_market_quality(snapshot):
+    realtime = snapshot.get("realtime") or {}
+    markets = realtime.get("markets") or {}
+    issues = []
+    for name in ("spot", "futures"):
+        row = markets.get(name) or {}
+        if not row.get("book_connected") or not row.get("book_fresh"):
+            issues.append("%s bookTicker disconnected or stale" % name.upper())
+        if not row.get("depth_connected") or not row.get("depth_fresh"):
+            issues.append("%s depth stream disconnected or stale" % name.upper())
+        if not row.get("depth_synced"):
+            issues.append("%s depth order book not sequence-synced" % name.upper())
+        if not row.get("depth_coverage"):
+            issues.append("%s depth does not cover the full +/-0.5%% range" % name.upper())
+    return {"ok": len(issues) == 0, "issues": issues}
+
+
 def _flow_direction(snapshot, direction):
     flow = snapshot.get("flow", {})
-    spot = _num(flow.get("spot", {}).get("delta_5m_quote"), 0.0)
-    futures = _num(flow.get("futures", {}).get("delta_5m_quote"), 0.0)
+    realtime = snapshot.get("realtime") or {}
+    markets = realtime.get("markets") or {}
+    live_quality = _live_trade_quality(snapshot)
+    spot_live = markets.get("spot") or {}
+    futures_live = markets.get("futures") or {}
+
+    # Closed-candle deltas remain visible as a fallback, but only fresh,
+    # minimum-sample WebSocket trade deltas can confirm an ENTRY.
+    spot = _num(
+        spot_live.get("delta_5m_quote") if live_quality["ok"] else flow.get("spot", {}).get("delta_5m_quote"),
+        0.0,
+    )
+    futures = _num(
+        futures_live.get("delta_5m_quote") if live_quality["ok"] else flow.get("futures", {}).get("delta_5m_quote"),
+        0.0,
+    )
+    current_spot = _num(
+        spot_live.get("delta_1m_quote") if live_quality["ok"] else flow.get("spot", {}).get("current", {}).get("delta_quote"),
+        0.0,
+    )
+    current_futures = _num(
+        futures_live.get("delta_1m_quote") if live_quality["ok"] else flow.get("futures", {}).get("current", {}).get("delta_quote"),
+        0.0,
+    )
     aligned = [value > 0 for value in (spot, futures)] if direction == "LONG" else [value < 0 for value in (spot, futures)]
     opposed = [value < 0 for value in (spot, futures)] if direction == "LONG" else [value > 0 for value in (spot, futures)]
-    current_spot = _num(flow.get("spot", {}).get("current", {}).get("delta_quote"), 0.0)
-    current_futures = _num(flow.get("futures", {}).get("current", {}).get("delta_quote"), 0.0)
     current_aligned = (
         current_spot > 0 or current_futures > 0
         if direction == "LONG"
         else current_spot < 0 or current_futures < 0
     )
+    confirmed = (
+        live_quality["ok"] and sum(aligned) >= 1
+        and sum(opposed) < 2 and current_aligned
+    )
     return {
         "spot_delta": spot,
         "futures_delta": futures,
+        "spot_delta_1m": current_spot,
+        "futures_delta_1m": current_futures,
         "aligned_count": sum(aligned),
         "opposed_count": sum(opposed),
-        "confirmed": sum(aligned) >= 1 and sum(opposed) < 2 and current_aligned,
+        "realtime_ready": live_quality["ok"],
+        "realtime_trade_count_spot_1m": spot_live.get("trade_count_1m", 0),
+        "realtime_trade_count_futures_1m": futures_live.get("trade_count_1m", 0),
+        "source": "realtime Spot trade + Futures aggTrade" if live_quality["ok"] else "closed 1M Kline fallback (not Entry-valid)",
+        "confirmed": confirmed,
     }
+
+
+def _derivatives_trend(snapshot, direction, setup):
+    oi = snapshot.get("open_interest") or {}
+    taker = snapshot.get("taker_ratio") or {}
+    global_ratio = snapshot.get("global_long_short") or {}
+    top = snapshot.get("top_trader_position") or snapshot.get("top_trader_account") or {}
+    reasons = []
+    score = 0
+
+    taker_now = _num(taker.get("buySellRatio"))
+    taker_15m = _num(taker.get("change_15m_pct"))
+    taker_1h = _num(taker.get("change_1h_pct"))
+    if direction == "LONG":
+        taker_aligned = taker_now is not None and taker_now > 1.02 and (
+            (taker_15m is not None and taker_15m > 0)
+            or (taker_1h is not None and taker_1h > 0)
+        )
+    else:
+        taker_aligned = taker_now is not None and taker_now < 0.98 and (
+            (taker_15m is not None and taker_15m < 0)
+            or (taker_1h is not None and taker_1h < 0)
+        )
+    if taker_aligned:
+        score += 3
+        reasons.append("Taker Ratio xu hướng 15M/1H đồng thuận")
+
+    oi5 = _num(oi.get("change_5m_pct"))
+    oi15 = _num(oi.get("change_15m_pct"))
+    oi1h = _num(oi.get("change_1h_pct"))
+    if setup == "BREAKOUT":
+        oi_aligned = oi15 is not None and oi1h is not None and oi15 > 0.05 and oi1h > 0.05
+    elif setup == "SWEEP / RECLAIM":
+        oi_aligned = oi5 is not None and oi15 is not None and oi5 < -0.05 and oi15 < 0
+    else:
+        oi_aligned = oi15 is not None and oi1h is not None and oi15 > 0.05 and oi1h > 0.05
+    if oi_aligned:
+        score += 3
+        reasons.append("OI 5M/15M/1H xác nhận hoạt động vị thế")
+    
+    top_now = _num(top.get("longShortRatio"))
+    top_15m = _num(top.get("change_15m_pct"))
+    top_1h = _num(top.get("change_1h_pct"))
+    if direction == "LONG":
+        top_aligned = top_now is not None and top_now > 1.0 and (
+            (top_15m is not None and top_15m > 0)
+            or (top_1h is not None and top_1h > 0)
+        )
+    else:
+        top_aligned = top_now is not None and top_now < 1.0 and (
+            (top_15m is not None and top_15m < 0)
+            or (top_1h is not None and top_1h < 0)
+        )
+    if top_aligned:
+        score += 2
+        reasons.append("Top Trader Account/Position xu hướng 15M/1H đồng thuận")
+
+    funding = snapshot.get("funding") or {}
+    funding_change = _num(funding.get("change_since_previous"))
+    funding_rate = _num(funding.get("rate"))
+    funding_shift_against = (
+        direction == "LONG" and funding_rate is not None and funding_rate > 0
+        and funding_change is not None and funding_change > 0
+    ) or (
+        direction == "SHORT" and funding_rate is not None and funding_rate < 0
+        and funding_change is not None and funding_change < 0
+    )
+    if funding_shift_against:
+        score = max(0, score - 1)
+        reasons.append("Funding đang dịch chuyển theo hướng crowding bất lợi")
+
+    return {"score": min(8, score), "reasons": reasons,
+            "taker_aligned": taker_aligned, "oi_aligned": oi_aligned,
+            "top_trader_aligned": top_aligned}
 
 
 
@@ -182,6 +322,8 @@ def _score_direction(snapshot, direction, bias):
         (direction == "SHORT" and taker_ratio > 1.05)
     )
     flow_confirmed = bool(flow["confirmed"] and not taker_opposed)
+    live_quality = _live_market_quality(snapshot)
+    derivatives = _derivatives_trend(snapshot, direction, "SWEEP / RECLAIM" if sweep else ("BREAKOUT" if breakout else "ABSORPTION"))
     absorb = _absorption(five, direction, flow["futures_delta"])
     micro = _micro_break(one, direction)
     has_event = bool(sweep or breakout or absorb)
@@ -233,6 +375,8 @@ def _score_direction(snapshot, direction, bias):
         reasons.append("Delta 5M chưa xác nhận hướng")
 
     components["Taker Buy/Sell ratio"] = 4 if taker_aligned else (0 if taker_opposed else 1)
+    components["Derivatives trend 15M/1H"] = derivatives["score"]
+    reasons.extend(derivatives["reasons"])
     if taker_aligned:
         reasons.append("Taker Buy/Sell Ratio 5M xác nhận hướng")
     elif taker_opposed:
@@ -298,10 +442,12 @@ def _score_direction(snapshot, direction, bias):
         for value in imbalances
     )
     components["Order Book context"] = 5 if aligned_depth else 2
+    if aligned_depth:
+        reasons.append("Dynamic Spot/Futures Depth nghiêng cùng hướng")
 
     score = max(0, min(100, sum(components.values())))
-    critical_ok = bool(snapshot.get("critical_ok"))
-    flow_ok = flow_confirmed
+    critical_ok = bool(snapshot.get("critical_ok")) and live_quality["ok"]
+    flow_ok = flow_confirmed and live_quality["ok"]
     entry = one[-1]["close"]
     five_atr = atr(five, 14) or entry * 0.001
     recent = five[-12:]
@@ -322,8 +468,12 @@ def _score_direction(snapshot, direction, bias):
         critical_ok and has_event and micro and flow_ok
         and score >= MIN_ENTRY_SCORE and risk > 0 and rr >= MIN_RR
     )
-    if not critical_ok:
-        reasons.append("Nguồn dữ liệu bắt buộc chưa đầy đủ; khóa ENTRY")
+    if not snapshot.get("critical_ok"):
+        reasons.append("REST/API data thiếu mẫu, lỗi hoặc đã quá cũ; khóa ENTRY")
+        quality = snapshot.get("data_quality") or {}
+        reasons.extend("Data quality: " + item for item in quality.get("missing", [])[:8])
+    if not live_quality["ok"]:
+        reasons.extend("Realtime quality: " + item for item in (live_quality["issues"] + _live_trade_quality(snapshot)["issues"])[:10])
     if not flow_ok:
         reasons.append("Dòng tiền chưa đủ xác nhận; khóa ENTRY")
     if not has_event:
@@ -345,6 +495,8 @@ def _score_direction(snapshot, direction, bias):
         "reasons": reasons,
         "flow": flow,
         "volume_ratio": volume_ratio,
+        "live_market_quality": live_quality,
+        "derivatives_trend": derivatives,
     }
 
 
@@ -378,4 +530,6 @@ def analyze_market(snapshot):
         "engine_id": ENGINE_ID,
         "engine_version": ENGINE_VERSION,
         "min_entry_score": MIN_ENTRY_SCORE,
+        "entry_data_ok": bool(snapshot.get("critical_ok")) and _live_market_quality(snapshot)["ok"] and _live_trade_quality(snapshot)["ok"],
+        "data_quality_issues": list((snapshot.get("data_quality") or {}).get("missing", [])) + _live_market_quality(snapshot)["issues"] + _live_trade_quality(snapshot)["issues"],
     }
