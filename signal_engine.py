@@ -357,7 +357,7 @@ def _score_direction(snapshot, direction, bias):
     components["Order Book context"] = 5 if aligned_depth else 2
 
     wall_reference = (sweep.get("level") if sweep else
-                      (breakout.get("level") if breakout else entry))
+                      (breakout.get("level") if breakout else one[-1]["close"]))
     wall_context = _coinglass_wall_confirmation(snapshot, direction, wall_reference)
     components["CoinGlass Wall Events"] = wall_context["points"]
     reasons.extend(wall_context["reasons"])
