@@ -170,6 +170,17 @@ def _score_direction(snapshot, direction, bias):
     sweep = _sweep(five, direction)
     breakout = _breakout(fifteen, direction)
     flow = _flow_direction(snapshot, direction)
+    taker_row = snapshot.get("taker_ratio") or {}
+    taker_ratio = _num(taker_row.get("buySellRatio"))
+    taker_aligned = taker_ratio is not None and (
+        (direction == "LONG" and taker_ratio > 1.05) or
+        (direction == "SHORT" and taker_ratio < 0.95)
+    )
+    taker_opposed = taker_ratio is not None and (
+        (direction == "LONG" and taker_ratio < 0.95) or
+        (direction == "SHORT" and taker_ratio > 1.05)
+    )
+    flow_confirmed = bool(flow["confirmed"] and not taker_opposed)
     absorb = _absorption(five, direction, flow["futures_delta"])
     micro = _micro_break(one, direction)
     has_event = bool(sweep or breakout or absorb)
@@ -208,17 +219,23 @@ def _score_direction(snapshot, direction, bias):
         reasons.append("Chưa có xác nhận phá cấu trúc 1M")
 
     if flow["aligned_count"] == 2:
-        components["Spot + Futures flow"] = 20
+        components["Spot + Futures flow"] = 20 if (taker_aligned or taker_ratio is None) else 13
         reasons.append("Spot và Futures Delta 5M đồng thuận")
     elif flow["aligned_count"] == 1 and flow["opposed_count"] == 0:
-        components["Spot/Futures flow"] = 14
+        components["Spot/Futures flow"] = 14 if (taker_aligned or taker_ratio is None) else 9
         reasons.append("Một thị trường xác nhận Delta 5M, thị trường kia không chống hướng")
     elif flow["aligned_count"] == 1:
-        components["Spot/Futures flow"] = 8
+        components["Spot/Futures flow"] = 8 if not taker_opposed else 4
         reasons.append("Dòng tiền chỉ xác nhận một phần")
     else:
         components["Spot/Futures flow"] = 0
         reasons.append("Delta 5M chưa xác nhận hướng")
+
+    components["Taker Buy/Sell ratio"] = 4 if taker_aligned else (0 if taker_opposed else 1)
+    if taker_aligned:
+        reasons.append("Taker Buy/Sell Ratio 5M xác nhận hướng")
+    elif taker_opposed:
+        reasons.append("Taker Buy/Sell Ratio 5M đang chống hướng")
 
     last_volume = five[-1]["volume"]
     avg_volume = sum(bar["volume"] for bar in five[-21:-1]) / max(1, len(five[-21:-1]))
@@ -245,13 +262,31 @@ def _score_direction(snapshot, direction, bias):
 
     ratio_row = snapshot.get("global_long_short") or {}
     ls_ratio = _num(ratio_row.get("longShortRatio"))
-    crowded_against = (
+    global_crowded_against = (
         ls_ratio is not None and ((direction == "LONG" and ls_ratio < 0.80) or
                                   (direction == "SHORT" and ls_ratio > 1.25))
     )
-    components["Positioning context"] = 5 if crowded_against else 2
-    if crowded_against:
-        reasons.append("Tỷ lệ Long/Short cho thấy vị thế đám đông nghiêng ngược hướng")
+    funding_rate = _num(snapshot.get("funding", {}).get("rate"))
+    funding_pct = funding_rate * 100.0 if funding_rate is not None else None
+    funding_crowded_against = (
+        funding_pct is not None and
+        ((direction == "LONG" and funding_pct <= -0.02) or
+         (direction == "SHORT" and funding_pct >= 0.02))
+    )
+    top_row = snapshot.get("top_trader_position") or snapshot.get("top_trader_account") or {}
+    top_ratio = _num(top_row.get("longShortRatio"))
+    top_crowded_against = (
+        top_ratio is not None and ((direction == "LONG" and top_ratio < 0.85) or
+                                   (direction == "SHORT" and top_ratio > 1.18))
+    )
+    crowd_count = sum((global_crowded_against, funding_crowded_against, top_crowded_against))
+    components["Positioning context"] = min(7, 2 + 2 * crowd_count)
+    if global_crowded_against:
+        reasons.append("Global Long/Short nghiêng ngược hướng giao dịch")
+    if funding_crowded_against:
+        reasons.append("Funding cho thấy vị thế đối diện đang chịu chi phí cao")
+    if top_crowded_against:
+        reasons.append("Top Trader positioning nghiêng ngược hướng giao dịch")
 
     depth = snapshot.get("depth", {})
     depth_rows = [depth.get("spot"), depth.get("futures")]
@@ -265,7 +300,7 @@ def _score_direction(snapshot, direction, bias):
 
     score = min(100, sum(components.values()))
     critical_ok = bool(snapshot.get("critical_ok"))
-    flow_ok = bool(flow["confirmed"])
+    flow_ok = flow_confirmed
     entry = one[-1]["close"]
     five_atr = atr(five, 14) or entry * 0.001
     recent = five[-12:]
