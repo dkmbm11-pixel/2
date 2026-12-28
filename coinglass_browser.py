@@ -283,15 +283,31 @@ def parse_visible_wall_events(payload):
         match = re.search(r"(?<![A-Za-z])(placed|filled|pulled)(?![A-Za-z])", row_text, re.I)
         if not match:
             continue
-        key = row_text.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
+
+        # CoinGlass also renders a three-line status legend (Placed/Pulled/Filled).
+        # It is not an event. Keep only rows with an explicit timestamp, Bid/Ask
+        # side, and at least one numeric field beyond the timestamp.
         time_label = None
         for cell in cells:
             if re.search(r"(?:\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b)", cell):
                 time_label = cell
                 break
+        if not time_label or not re.search(r"\b(?:bid|ask)\b", row_text, re.I):
+            continue
+        detail_text = " ".join(cells) if cells else row_text
+        detail_text = re.sub(
+            r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\b",
+            " ", detail_text,
+        )
+        detail_text = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", detail_text)
+        detail_text = re.sub(r"\b(?:placed|filled|pulled|bid|ask)\b", " ", detail_text, flags=re.I)
+        if not re.search(r"\d", detail_text):
+            continue
+
+        key = row_text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
         events.append({
             "event_type": match.group(1).upper(),
             "time_label": time_label,
@@ -382,22 +398,15 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
     let node = leaf;
     for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
       const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
-      if (!text || text.length > 500) break;
-      const cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')];
-      const cls = typeof node.className === 'string' ? node.className : '';
-      const rowLike = node.tagName === 'TR' || node.getAttribute('role') === 'row' ||
-        /row|item/i.test(cls) || cells.length >= 2 ||
-        (timeLike.test(text) && /\b(bid|ask)\b/i.test(text) && text.length > 20);
-      if (rowLike && status.test(text)) { add(node); break; }
-    }
-  }
-
-  const rows = [];
-  const seen = new Set();
-  for (const node of candidates) {
-    if (!visible(node)) continue;
-    const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
     if (!text || text.length > 500 || !status.test(text)) continue;
+    // Exclude the Placed/Pulled/Filled legend: a real event row must expose
+    // timestamp + Bid/Ask + a numeric detail separate from its timestamp.
+    if (!timeLike.test(text) || !/\b(bid|ask)\b/i.test(text)) continue;
+    const detail = text
+      .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\b/g, ' ')
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+      .replace(/\b(placed|filled|pulled|bid|ask)\b/ig, ' ');
+    if (!/\d/.test(detail)) continue;
     // Keep the most specific row candidate, not its containing table/panel.
     if ([...node.querySelectorAll(rowSelectors)].some(child => {
       const childText = String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim();

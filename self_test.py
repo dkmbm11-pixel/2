@@ -116,6 +116,9 @@ Imbalance · ±1%
                  "text": "2026-12-28 10:16:00 | Filled | Bid | 90,000 | $2.1M"},
                 {"cells": ["2026-12-28 10:17:00", "Pulled", "Ask", "91,000", "$1.8M"],
                  "text": "2026-12-28 10:17:00 | Pulled | Ask | 91,000 | $1.8M"},
+                {"cells": ["—", "PLACED", "Placed"], "text": "— | PLACED | Placed"},
+                {"cells": ["—", "PULLED", "Pulled"], "text": "— | PULLED | Pulled"},
+                {"cells": ["—", "FILLED", "Filled"], "text": "— | FILLED | Filled"},
                 {"cells": ["No events"], "text": "No events"},
             ],
         }
@@ -143,6 +146,20 @@ Imbalance · ±1%
         result = parse_visible_wall_events(payload)
         self.assertTrue(result["available"])
         self.assertEqual([x["event_type"] for x in result["events"]], ["PLACED", "PULLED"])
+
+    def test_wall_event_parser_ignores_three_status_legend_lines(self):
+        payload = {
+            "tab_found": True,
+            "tab_selected": True,
+            "rows": [
+                {"cells": ["—", "PLACED", "Placed"], "text": "— | PLACED | Placed"},
+                {"cells": ["—", "PULLED", "Pulled"], "text": "— | PULLED | Pulled"},
+                {"cells": ["—", "FILLED", "Filled"], "text": "— | FILLED | Filled"},
+            ],
+        }
+        result = parse_visible_wall_events(payload)
+        self.assertFalse(result["available"])
+        self.assertEqual(result["events"], [])
 
     def test_coinglass_wall_events_loading_or_missing_tab_returns_no_events(self):
         result = parse_visible_wall_events({"tab_found": False, "rows": []})
