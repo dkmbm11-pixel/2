@@ -1,0 +1,345 @@
+# -*- coding: utf-8 -*-
+"""Deterministic, closed-candle signal scoring for BTC Liquidity Hunter 1.0."""
+from __future__ import annotations
+
+import math
+
+
+ENGINE_ID = "BTC_LIQUIDITY_HUNTER_SIGNAL_ENGINE"
+ENGINE_VERSION = "1.0.0"
+MIN_ENTRY_SCORE = 76
+MIN_RR = 1.50
+
+
+def _num(value, default=None):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def ema(values, period):
+    values = [_num(value) for value in values]
+    values = [value for value in values if value is not None]
+    if not values:
+        return None
+    alpha = 2.0 / (period + 1.0)
+    result = values[0]
+    for value in values[1:]:
+        result = alpha * value + (1.0 - alpha) * result
+    return result
+
+
+def atr(bars, period=14):
+    if len(bars) < 2:
+        return None
+    ranges = []
+    for index, bar in enumerate(bars):
+        previous = bars[index - 1]["close"] if index else bar["close"]
+        ranges.append(max(
+            bar["high"] - bar["low"],
+            abs(bar["high"] - previous),
+            abs(bar["low"] - previous),
+        ))
+    sample = ranges[-min(period, len(ranges)):]
+    return sum(sample) / len(sample) if sample else None
+
+
+def market_bias(snapshot):
+    daily = snapshot.get("spot_klines", {}).get("1d", [])
+    four_hour = snapshot.get("spot_klines", {}).get("4h", [])
+    states = []
+    for bars in (daily, four_hour):
+        closes = [bar["close"] for bar in bars]
+        if len(closes) < 55:
+            states.append("UNKNOWN")
+            continue
+        fast = ema(closes[-80:], 20)
+        slow = ema(closes[-120:], 50)
+        if fast is None or slow is None:
+            states.append("UNKNOWN")
+        elif fast > slow * 1.001:
+            states.append("LONG")
+        elif fast < slow * 0.999:
+            states.append("SHORT")
+        else:
+            states.append("NEUTRAL")
+    if states == ["LONG", "LONG"]:
+        return "LONG"
+    if states == ["SHORT", "SHORT"]:
+        return "SHORT"
+    if states[1] in ("LONG", "SHORT"):
+        return states[1]
+    if states[0] in ("LONG", "SHORT"):
+        return states[0]
+    return "NEUTRAL"
+
+
+def _sweep(bars, direction, lookback=20):
+    if len(bars) < lookback + 2:
+        return None
+    for index in range(len(bars) - 1, max(lookback, len(bars) - 4), -1):
+        current = bars[index]
+        prior = bars[index - lookback:index]
+        if direction == "LONG":
+            level = min(bar["low"] for bar in prior)
+            if current["low"] < level and current["close"] > level and current["close"] >= current["open"]:
+                return {"level": level, "extreme": current["low"], "bar": current}
+        else:
+            level = max(bar["high"] for bar in prior)
+            if current["high"] > level and current["close"] < level and current["close"] <= current["open"]:
+                return {"level": level, "extreme": current["high"], "bar": current}
+    return None
+
+
+def _micro_break(bars, direction):
+    if len(bars) < 8:
+        return False
+    last = bars[-1]
+    prior = bars[-7:-1]
+    if direction == "LONG":
+        return last["close"] > max(bar["high"] for bar in prior)
+    return last["close"] < min(bar["low"] for bar in prior)
+
+
+def _breakout(bars, direction, lookback=20):
+    if len(bars) < lookback + 2:
+        return None
+    last = bars[-1]
+    prior = bars[-(lookback + 1):-1]
+    avg_volume = sum(bar["volume"] for bar in prior) / max(1, len(prior))
+    if direction == "LONG":
+        level = max(bar["high"] for bar in prior)
+        crossed = last["close"] > level
+    else:
+        level = min(bar["low"] for bar in prior)
+        crossed = last["close"] < level
+    volume_ratio = last["volume"] / avg_volume if avg_volume > 0 else 0.0
+    if crossed and volume_ratio >= 1.25:
+        return {"level": level, "volume_ratio": volume_ratio, "bar": last}
+    return None
+
+
+def _absorption(bars, direction, flow_delta):
+    if len(bars) < 12 or flow_delta is None:
+        return False
+    last = bars[-1]
+    prior = bars[-12:-1]
+    prior_low = min(bar["low"] for bar in prior)
+    prior_high = max(bar["high"] for bar in prior)
+    # Aggressive selling with price refusing to extend lower can indicate buy absorption.
+    if direction == "LONG":
+        sell_pressure = flow_delta < 0
+        holds_level = last["low"] >= prior_low * 0.9995 and last["close"] >= bars[-2]["close"]
+        return sell_pressure and holds_level
+    buy_pressure = flow_delta > 0
+    holds_level = last["high"] <= prior_high * 1.0005 and last["close"] <= bars[-2]["close"]
+    return buy_pressure and holds_level
+
+
+def _flow_direction(snapshot, direction):
+    flow = snapshot.get("flow", {})
+    spot = _num(flow.get("spot", {}).get("delta_5m_quote"), 0.0)
+    futures = _num(flow.get("futures", {}).get("delta_5m_quote"), 0.0)
+    aligned = [value > 0 for value in (spot, futures)] if direction == "LONG" else [value < 0 for value in (spot, futures)]
+    opposed = [value < 0 for value in (spot, futures)] if direction == "LONG" else [value > 0 for value in (spot, futures)]
+    current_spot = _num(flow.get("spot", {}).get("current", {}).get("delta_quote"), 0.0)
+    current_futures = _num(flow.get("futures", {}).get("current", {}).get("delta_quote"), 0.0)
+    current_aligned = (
+        current_spot > 0 or current_futures > 0
+        if direction == "LONG"
+        else current_spot < 0 or current_futures < 0
+    )
+    return {
+        "spot_delta": spot,
+        "futures_delta": futures,
+        "aligned_count": sum(aligned),
+        "opposed_count": sum(opposed),
+        "confirmed": sum(aligned) >= 1 and sum(opposed) < 2 and current_aligned,
+    }
+
+
+def _score_direction(snapshot, direction, bias):
+    five = snapshot.get("futures_klines", {}).get("5m", [])
+    fifteen = snapshot.get("futures_klines", {}).get("15m", [])
+    one = snapshot.get("futures_klines", {}).get("1m", [])
+    if not five or not fifteen or not one:
+        return {"direction": direction, "score": 0, "ready": False, "reasons": ["Thiếu nến Futures cần thiết"]}
+
+    sweep = _sweep(five, direction)
+    breakout = _breakout(fifteen, direction)
+    flow = _flow_direction(snapshot, direction)
+    absorb = _absorption(five, direction, flow["futures_delta"])
+    micro = _micro_break(one, direction)
+    has_event = bool(sweep or breakout or absorb)
+    reasons = []
+    score = 0
+    components = {}
+
+    if bias == direction:
+        components["1D/4H structure"] = 18
+        reasons.append("Cấu trúc 1D/4H cùng hướng")
+    elif bias == "NEUTRAL":
+        components["1D/4H structure"] = 11
+        reasons.append("Cấu trúc lớn chưa có xung đột rõ")
+    else:
+        components["1D/4H structure"] = 5
+        reasons.append("Tín hiệu ngược bias lớn, giảm điểm")
+
+    if sweep:
+        components["Liquidity sweep/reclaim"] = 27
+        reasons.append("Có sweep và reclaim đáy/đỉnh 5M")
+    elif breakout:
+        components["Confirmed breakout"] = 25
+        reasons.append("15M phá cấu trúc kèm volume %.2fx" % breakout["volume_ratio"])
+    elif absorb:
+        components["Absorption"] = 19
+        reasons.append("Có dấu hiệu hấp thụ lực chủ động")
+    else:
+        components["Setup"] = 0
+        reasons.append("Chưa có sweep, absorption hoặc breakout đủ rõ")
+
+    if micro:
+        components["1M micro-break"] = 12
+        reasons.append("1M đã phá cấu trúc vi mô")
+    else:
+        components["1M micro-break"] = 0
+        reasons.append("Chưa có xác nhận phá cấu trúc 1M")
+
+    if flow["aligned_count"] == 2:
+        components["Spot + Futures flow"] = 20
+        reasons.append("Spot và Futures Delta 5M đồng thuận")
+    elif flow["aligned_count"] == 1 and flow["opposed_count"] == 0:
+        components["Spot/Futures flow"] = 14
+        reasons.append("Một thị trường xác nhận Delta 5M, thị trường kia không chống hướng")
+    elif flow["aligned_count"] == 1:
+        components["Spot/Futures flow"] = 8
+        reasons.append("Dòng tiền chỉ xác nhận một phần")
+    else:
+        components["Spot/Futures flow"] = 0
+        reasons.append("Delta 5M chưa xác nhận hướng")
+
+    last_volume = five[-1]["volume"]
+    avg_volume = sum(bar["volume"] for bar in five[-21:-1]) / max(1, len(five[-21:-1]))
+    volume_ratio = last_volume / avg_volume if avg_volume > 0 else 0.0
+    if volume_ratio >= 1.5:
+        components["Volume"] = 9
+        reasons.append("Volume 5M tăng %.2fx" % volume_ratio)
+    elif volume_ratio >= 1.1:
+        components["Volume"] = 6
+    else:
+        components["Volume"] = 2
+
+    oi_change = _num(snapshot.get("open_interest", {}).get("change_5m_pct"))
+    if oi_change is not None and breakout and oi_change > 0.10:
+        components["Open Interest"] = 8
+        reasons.append("OI tăng cùng breakout")
+    elif oi_change is not None and sweep and oi_change < -0.10:
+        components["Open Interest"] = 8
+        reasons.append("OI giảm trong cú sweep, có thể là đóng vị thế")
+    elif oi_change is not None:
+        components["Open Interest"] = 4
+    else:
+        components["Open Interest"] = 1
+
+    ratio_row = snapshot.get("global_long_short") or {}
+    ls_ratio = _num(ratio_row.get("longShortRatio"))
+    crowded_against = (
+        ls_ratio is not None and ((direction == "LONG" and ls_ratio < 0.80) or
+                                  (direction == "SHORT" and ls_ratio > 1.25))
+    )
+    components["Positioning context"] = 5 if crowded_against else 2
+    if crowded_against:
+        reasons.append("Tỷ lệ Long/Short cho thấy vị thế đám đông nghiêng ngược hướng")
+
+    depth = snapshot.get("depth", {})
+    depth_rows = [depth.get("spot"), depth.get("futures")]
+    imbalances = [_num(row.get("imbalance")) for row in depth_rows if isinstance(row, dict)]
+    aligned_depth = any(
+        value is not None and ((direction == "LONG" and value > 0.12) or
+                               (direction == "SHORT" and value < -0.12))
+        for value in imbalances
+    )
+    components["Order Book context"] = 5 if aligned_depth else 2
+
+    score = min(100, sum(components.values()))
+    critical_ok = bool(snapshot.get("critical_ok"))
+    flow_ok = bool(flow["confirmed"])
+    entry = one[-1]["close"]
+    five_atr = atr(five, 14) or entry * 0.001
+    recent = five[-12:]
+    if direction == "LONG":
+        structural = sweep["extreme"] if sweep else min(bar["low"] for bar in recent)
+        stop = structural - max(five_atr * 0.20, entry * 0.00035)
+        risk = entry - stop
+        tp1 = entry + risk * 1.5
+        tp2 = entry + risk * 2.5
+    else:
+        structural = sweep["extreme"] if sweep else max(bar["high"] for bar in recent)
+        stop = structural + max(five_atr * 0.20, entry * 0.00035)
+        risk = stop - entry
+        tp1 = entry - risk * 1.5
+        tp2 = entry - risk * 2.5
+    rr = abs(tp1 - entry) / risk if risk > 0 else 0.0
+    ready = (
+        critical_ok and has_event and micro and flow_ok
+        and score >= MIN_ENTRY_SCORE and risk > 0 and rr >= MIN_RR
+    )
+    if not critical_ok:
+        reasons.append("Nguồn dữ liệu bắt buộc chưa đầy đủ; khóa ENTRY")
+    if not flow_ok:
+        reasons.append("Dòng tiền chưa đủ xác nhận; khóa ENTRY")
+    if not has_event:
+        reasons.append("Không có mô hình setup đủ điều kiện")
+    if score < MIN_ENTRY_SCORE:
+        reasons.append("Điểm %d thấp hơn ngưỡng %d" % (score, MIN_ENTRY_SCORE))
+
+    return {
+        "direction": direction,
+        "score": score,
+        "ready": ready,
+        "entry": entry,
+        "stop_loss": stop,
+        "tp1": tp1,
+        "tp2": tp2,
+        "rr": rr,
+        "setup": "SWEEP / RECLAIM" if sweep else ("BREAKOUT" if breakout else ("ABSORPTION" if absorb else "NONE")),
+        "components": components,
+        "reasons": reasons,
+        "flow": flow,
+        "volume_ratio": volume_ratio,
+    }
+
+
+def analyze_market(snapshot):
+    """Return one best actionable side or WAIT. Never creates more than one entry."""
+    bias = market_bias(snapshot)
+    long_result = _score_direction(snapshot, "LONG", bias)
+    short_result = _score_direction(snapshot, "SHORT", bias)
+    candidates = [long_result, short_result]
+    candidates.sort(key=lambda item: item["score"], reverse=True)
+    best, other = candidates
+    if best["ready"] and best["score"] - other["score"] >= 5:
+        decision = "ENTRY READY"
+        signal = best
+    else:
+        decision = "WAIT"
+        signal = best
+    price = None
+    for market in ("futures_klines", "spot_klines"):
+        bars = snapshot.get(market, {}).get("1m", [])
+        if bars:
+            price = bars[-1]["close"]
+            break
+    return {
+        "decision": decision,
+        "signal": signal,
+        "long": long_result,
+        "short": short_result,
+        "bias": bias,
+        "price": price,
+        "engine_id": ENGINE_ID,
+        "engine_version": ENGINE_VERSION,
+        "min_entry_score": MIN_ENTRY_SCORE,
+    }

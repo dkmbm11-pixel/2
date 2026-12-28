@@ -1,1 +1,36 @@
-# 2
+# BTC Liquidity Hunter 1.0
+
+A standalone Windows desktop signal dashboard for BTCUSDT using public Binance Spot and USD-M Futures numerical market data.
+
+## Scope
+- No CoinGlass Heatmap, no browser scraping, no canvas or websocket heatmap extraction.
+- No SQLite, database, disk cache, replay archive, or local market-data files.
+- Market snapshots and short rolling Spot/Futures flow buffers stay in RAM only.
+- Automatic scan every 60 seconds, plus a manual Refresh button.
+- Scans never overlap. A Refresh pressed during a scan is queued and starts as soon as the active scan completes.
+- Signal Mode only. Auto Trade is disabled and no order endpoints are called.
+- Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
+
+## Inputs
+Spot: klines, 24h ticker, aggregated trades, order book.
+USD-M Futures: klines, aggregated trades, order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
+Optional: Top Trader account and position ratios with an API key.
+
+The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD RAM buffers, OI, funding, positioning and depth context. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
+
+TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop. They are estimates, not guaranteed execution prices.
+
+## Windows
+1. Extract the repository contents into a dedicated folder, separate from Binance 1.0.
+2. Run START_BTC_Liquidity_Hunter_1.0.bat.
+3. To update later, close the application and run UPDATE_BTC_Liquidity_Hunter_1.0.bat.
+
+Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled. No third-party Python packages are required.
+
+## Optional API key
+Set BINANCE_API_KEY in the Windows environment before launching. Use a market-data/read-only key only. Do not enable trading or withdrawal permissions. The application never persists the key.
+
+## Validation
+Run: python -m unittest self_test
+
+The app is a research/signal tool, not investment advice or an automated execution system.
