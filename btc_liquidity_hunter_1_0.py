@@ -332,18 +332,31 @@ class LiquidityHunterApp:
                 self._update_market_metric("price", fmt_price(price))
             # Only let actual recent trade events overwrite the closed-1m-Kline
             # fallback. bookTicker-only traffic must never turn a missing delta into +0.
-            if (spot.get("trade_fresh") and spot.get("trade_count_5m", 0) > 0
-                    and spot.get("delta_5m_quote") is not None):
+            if (spot.get("trade_connected") and spot.get("trade_fresh")
+                    and spot.get("trade_count_5m", 0) > 0 and spot.get("delta_5m_quote") is not None):
                 self._update_market_metric("spot_delta", fmt_delta(spot.get("delta_5m_quote")))
-            if (futures.get("trade_fresh") and futures.get("trade_count_5m", 0) > 0
-                    and futures.get("delta_5m_quote") is not None):
+            if (futures.get("trade_connected") and futures.get("trade_fresh")
+                    and futures.get("trade_count_5m", 0) > 0 and futures.get("delta_5m_quote") is not None):
                 self._update_market_metric("futures_delta", fmt_delta(futures.get("delta_5m_quote")))
-            if live.get("fresh"):
-                self.realtime_label.configure(text="REALTIME STREAM: LIVE", fg="#4ade80")
-            elif live.get("connected"):
-                self.realtime_label.configure(text="REALTIME STREAM: WAITING DATA", fg="#fbbf24")
+            spot_trade_live = spot.get("trade_connected") and spot.get("trade_fresh")
+            futures_trade_live = futures.get("trade_connected") and futures.get("trade_fresh")
+            books_live = all(
+                markets.get(name, {}).get("book_connected")
+                and markets.get(name, {}).get("book_fresh")
+                for name in ("spot", "futures")
+            )
+            if spot_trade_live and futures_trade_live:
+                label = "TRADE STREAM: LIVE"
+                if not books_live:
+                    label += " · BOOK PARTIAL"
+                self.realtime_label.configure(text=label, fg="#4ade80" if books_live else "#fbbf24")
             else:
-                self.realtime_label.configure(text="REALTIME STREAM: RECONNECTING", fg="#fb923c")
+                spot_state = "LIVE" if spot_trade_live else "WAIT"
+                futures_state = "LIVE" if futures_trade_live else "WAIT"
+                self.realtime_label.configure(
+                    text="SPOT TRADE: %s · FUTURES TRADE: %s" % (spot_state, futures_state),
+                    fg="#fbbf24" if spot_trade_live or futures_trade_live else "#fb923c",
+                )
         except Exception:
             self.realtime_label.configure(text="REALTIME STREAM: UNAVAILABLE", fg="#fb7185")
         self._schedule_realtime_tick()

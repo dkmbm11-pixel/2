@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import CoinGlassBrowserFeed, parse_visible_summary, parse_visible_wall_events
-from realtime_stream import BinanceRealtimeStream, decode_stream_message
+from realtime_stream import (\n    BinanceRealtimeStream, decode_stream_message,\n    FUTURES_TRADE_STREAM_URL, FUTURES_BOOK_STREAM_URL,\n)
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -59,6 +59,52 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertEqual(buy["delta_quote"], 18000.0)
         self.assertEqual(sell["delta_quote"], -18000.0)
 
+    def test_futures_trade_and_book_use_their_official_routed_endpoints(self):
+        self.assertIn("fstream.binance.com/market/stream?", FUTURES_TRADE_STREAM_URL)
+        self.assertIn("btcusdt@aggTrade", FUTURES_TRADE_STREAM_URL)
+        self.assertIn("fstream.binance.com/public/stream?", FUTURES_BOOK_STREAM_URL)
+        self.assertIn("btcusdt@bookTicker", FUTURES_BOOK_STREAM_URL)
+
+    def test_futures_book_and_trade_freshness_are_independent(self):
+        stream = BinanceRealtimeStream()
+        stream._set_connection("futures", ("book",), True)
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"bookTicker","b":"90000","B":"1.0","a":"90001","A":"0.8","E":1000000}}',
+        )
+        market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
+        self.assertTrue(market["book_connected"])
+        self.assertTrue(market["book_fresh"])
+        self.assertFalse(market["trade_connected"])
+        self.assertFalse(market["trade_fresh"])
+        self.assertIsNone(market["delta_5m_quote"])
+
+        stream._set_connection("futures", ("trade",), True)
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":false,"T":1000000}}',
+        )
+        market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
+        self.assertTrue(market["trade_connected"])
+        self.assertTrue(market["trade_fresh"])
+        self.assertEqual(market["trade_count_5m"], 1)
+        self.assertEqual(market["delta_5m_quote"], 12500.0)
+
+    def test_futures_trade_stale_status_not_hidden_by_fresh_book(self):
+        stream = BinanceRealtimeStream()
+        stream._set_connection("futures", ("trade", "book"), True)
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":false,"T":1000000}}',
+        )
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"bookTicker","b":"90000","B":"1.0","a":"90001","A":"0.8","E":1020000}}',
+        )
+        market = stream.snapshot(now_ms=1020000)["markets"]["futures"]
+        self.assertTrue(market["book_fresh"])
+        self.assertFalse(market["trade_fresh"])
+
     def test_book_ticker_decode(self):
         row = decode_stream_message("futures", '{"data":{"e":"bookTicker","b":"90000","B":"1.2","a":"90001","A":"0.8"}}')
         self.assertEqual(row["best_bid"], 90000.0)
@@ -72,7 +118,7 @@ class RealtimeStreamTests(unittest.TestCase):
             '{"data":{"e":"bookTicker","b":"90000","B":"1.0","a":"90001","A":"0.8","E":1000000}}',
         )
         market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
-        self.assertTrue(market["fresh"])  # The book feed is active.
+        self.assertTrue(market["book_fresh"])  # The book feed is active.
         self.assertFalse(market["trade_fresh"])  # No aggTrade has arrived.
         self.assertIsNone(market["delta_5m_quote"])
         self.assertEqual(market["trade_count_5m"], 0)
