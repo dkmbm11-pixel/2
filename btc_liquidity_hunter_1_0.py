@@ -578,7 +578,8 @@ class LiquidityHunterApp:
             status += " · " + str(payload.get("error"))[:100]
         self.cg_wall_status_var.set(status)
         self.cg_wall_tree.delete(*self.cg_wall_tree.get_children())
-        for event in reversed(events[-50:]):
+        # CoinGlass presents newest Wall Events first; preserve the source order.
+        for event in events[:50]:
             event_type = str(event.get("event_type", "EVENT")).upper()
             tag = event_type.lower() if event_type.lower() in ("filled", "pulled", "placed") else "placed"
             cells = event.get("cells", [])

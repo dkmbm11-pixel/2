@@ -319,7 +319,7 @@ def parse_visible_wall_events(payload):
         "available": bool(events),
         "tab_found": bool(payload.get("tab_found")),
         "tab_selected": bool(payload.get("tab_selected")),
-        "events": events[-50:],
+        "events": events[:50],
         "source": "CoinGlass visible Wall events tab",
         "note": "Only explicit Placed/Filled/Pulled rows visible in the user's normal browser session are returned; no hidden API or historical archive is queried.",
         "error": payload.get("error"),
@@ -408,6 +408,13 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
     }
   }
 
+  // Keep the same top-to-bottom order as the visible CoinGlass table.
+  candidates.sort((a,b) => {
+    const position = a.compareDocumentPosition(b);
+    if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+    if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+    return 0;
+  });
   const rows = [];
   const seen = new Set();
   for (const node of candidates) {
@@ -460,7 +467,7 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
   return {
     tab_selected:active,
     row_candidate_count:rows.length,
-    rows:rows.slice(-50),
+    rows:rows.slice(0,50),
     body_has_wall_events:normBodyHasWallEvents()
   };
   function normBodyHasWallEvents() {

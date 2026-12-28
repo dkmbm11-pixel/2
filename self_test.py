@@ -147,6 +147,21 @@ Imbalance · ±1%
         self.assertTrue(result["available"])
         self.assertEqual([x["event_type"] for x in result["events"]], ["PLACED", "PULLED"])
 
+    def test_wall_event_parser_keeps_newest_first_source_order(self):
+        rows = []
+        for minute in range(59, 7, -1):
+            stamp = f"2026-12-28 23:{minute:02d}:00"
+            rows.append({
+                "cells": [stamp, "Filled", "Bid", str(90000 - minute), "$2.0M"],
+                "text": f"{stamp} | Filled | Bid | {90000 - minute} | $2.0M",
+            })
+        result = parse_visible_wall_events({
+            "tab_found": True, "tab_selected": True, "rows": rows,
+        })
+        self.assertEqual(len(result["events"]), 50)
+        self.assertEqual(result["events"][0]["time_label"], "2026-12-28 23:59:00")
+        self.assertEqual(result["events"][-1]["time_label"], "2026-12-28 23:10:00")
+
     def test_wall_event_parser_ignores_three_status_legend_lines(self):
         payload = {
             "tab_found": True,
