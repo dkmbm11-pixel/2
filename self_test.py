@@ -4,7 +4,6 @@ import unittest
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import parse_visible_summary, parse_visible_wall_events
-from wall_events import WallEventMonitor
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -115,48 +114,6 @@ Imbalance · ±1%
         self.assertFalse(result["available"])
         self.assertFalse(result["tab_found"])
         self.assertEqual(result["events"], [])
-
-    def test_wall_monitor_detects_snapshot_changes_without_claiming_fill_or_pull(self):
-        monitor = WallEventMonitor()
-
-        def book(bid_wall_qty, ask_wall_qty, include_new_bid=False):
-            bids = [{"price": 89900.0 - i * 0.1, "quantity": 0.01} for i in range(30)]
-            asks = [{"price": 90100.0 + i * 0.1, "quantity": 0.01} for i in range(30)]
-            bids.insert(0, {"price": 90000.0, "quantity": bid_wall_qty})
-            if include_new_bid:
-                bids.insert(1, {"price": 89800.0, "quantity": 20.0})
-            if ask_wall_qty:
-                asks.insert(0, {"price": 90200.0, "quantity": ask_wall_qty})
-            return {
-                "spot": {"levels": {"bids": bids, "asks": asks}},
-                "futures": {"levels": {"bids": bids, "asks": asks}},
-            }
-
-        first = monitor.update(book(30.0, 20.0), 1_000_000)
-        self.assertTrue(first["baseline_ready"])
-        self.assertEqual(first["new_events"], [])
-
-        second = monitor.update(book(50.0, 0.0, include_new_bid=True), 1_060_000)
-        event_types = {event["event_type"] for event in second["new_events"]}
-        self.assertIn("WALL_INCREASED", event_types)
-        self.assertIn("WALL_APPEARED", event_types)
-        self.assertIn("WALL_DISAPPEARED", event_types)
-        self.assertFalse(any(event["event_type"] in ("WALL_FILLED", "WALL_PULLED")
-                             for event in second["new_events"]))
-        self.assertIn("does not prove Filled or Pulled", second["classification_note"])
-
-    def test_wall_monitor_does_not_emit_disappearance_when_depth_is_missing(self):
-        monitor = WallEventMonitor()
-        levels = {
-            "bids": [{"price": 90000.0, "quantity": 30.0}] +
-                    [{"price": 89900.0 - i, "quantity": 0.01} for i in range(30)],
-            "asks": [{"price": 90200.0, "quantity": 20.0}] +
-                    [{"price": 90300.0 + i, "quantity": 0.01} for i in range(30)],
-        }
-        monitor.update({"spot": {"levels": levels}, "futures": {"levels": levels}}, 1_000_000)
-        missing = monitor.update({"spot": None, "futures": None}, 1_060_000)
-        self.assertEqual(missing["new_events"], [])
-        self.assertTrue(missing["baseline_ready"])
 
     def test_output_contains_both_sides_and_engine_version(self):
         result = analyze_market({"critical_ok": False, "spot_klines": {}, "futures_klines": {}, "flow": {}})
