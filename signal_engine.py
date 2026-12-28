@@ -167,10 +167,8 @@ def _live_market_quality(snapshot):
             issues.append("%s bookTicker disconnected or stale" % name.upper())
         if not row.get("depth_connected") or not row.get("depth_fresh"):
             issues.append("%s depth stream disconnected or stale" % name.upper())
-        if not row.get("depth_synced"):
-            issues.append("%s depth order book not sequence-synced" % name.upper())
-        if not row.get("depth_coverage"):
-            issues.append("%s depth does not cover the full +/-0.5%% range" % name.upper())
+        if not row.get("depth_synced") or not row.get("depth_ready"):
+            issues.append("%s depth order book not sequence-synced or has no usable levels" % name.upper())
     return {"ok": len(issues) == 0, "issues": issues}
 
 
