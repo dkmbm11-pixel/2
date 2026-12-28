@@ -234,14 +234,24 @@ class WallEventMonitor:
         depth = depth if isinstance(depth, dict) else {}
         new_events = []
         tracked = {}
+        valid_book_seen = False
         for market in ("spot", "futures"):
-            book = depth.get(market) or {}
-            levels = book.get("levels") or {}
+            book = depth.get(market)
+            if not isinstance(book, dict) or not isinstance(book.get("levels"), dict):
+                for side in ("bid", "ask"):
+                    tracked[market + "_" + side] = len(self._previous.get((market, side.upper()), []))
+                continue
+            levels = book["levels"]
             for side, level_key in (("BID", "bids"), ("ASK", "asks")):
-                side_levels = levels.get(level_key, [])
+                side_levels = levels.get(level_key)
+                # An absent/empty side is treated as missing data, never as a wall removal.
+                if not isinstance(side_levels, list) or not side_levels:
+                    tracked[market + "_" + side.lower()] = len(self._previous.get((market, side), []))
+                    continue
+                valid_book_seen = True
                 tracked[market + "_" + side.lower()] = len(self._candidates(side_levels))
                 new_events.extend(self._process_side(market, side, side_levels, timestamp_ms))
-        self._baseline_ready = self._baseline_ready or any(self._previous.values())
+        self._baseline_ready = self._baseline_ready or valid_book_seen
         self._history.extend(new_events)
         return {
             "available": self._baseline_ready,

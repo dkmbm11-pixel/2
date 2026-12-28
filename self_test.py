@@ -114,6 +114,19 @@ Imbalance · ±1%
                              for event in second["new_events"]))
         self.assertIn("does not prove Filled or Pulled", second["classification_note"])
 
+    def test_wall_monitor_does_not_emit_disappearance_when_depth_is_missing(self):
+        monitor = WallEventMonitor()
+        levels = {
+            "bids": [{"price": 90000.0, "quantity": 30.0}] +
+                    [{"price": 89900.0 - i, "quantity": 0.01} for i in range(30)],
+            "asks": [{"price": 90200.0, "quantity": 20.0}] +
+                    [{"price": 90300.0 + i, "quantity": 0.01} for i in range(30)],
+        }
+        monitor.update({"spot": {"levels": levels}, "futures": {"levels": levels}}, 1_000_000)
+        missing = monitor.update({"spot": None, "futures": None}, 1_060_000)
+        self.assertEqual(missing["new_events"], [])
+        self.assertTrue(missing["baseline_ready"])
+
     def test_output_contains_both_sides_and_engine_version(self):
         result = analyze_market({"critical_ok": False, "spot_klines": {}, "futures_klines": {}, "flow": {}})
         self.assertIn("long", result)
