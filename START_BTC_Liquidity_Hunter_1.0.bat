@@ -48,7 +48,7 @@ echo ============================================================
 echo Python: %PYEXE%
 "%PYEXE%" --version || goto :fail
 "%PYEXE%" -m pip install --disable-pip-version-check -r requirements.txt || goto :fail
-"%PYEXE%" -c "import tkinter; import urllib.request; import websocket; import realtime_stream; import credential_store; print('Tkinter, encrypted credential store and Binance realtime stream OK')" || goto :fail
+"%PYEXE%" -c "import tkinter; import urllib.request; import websocket; import realtime_stream; import credential_store; import github_report; print('Tkinter, credential store, report uploader and Binance realtime stream OK')" || goto :fail
 "%PYEXE%" -m unittest self_test || goto :fail
 echo.
 echo Starting Signal Mode with Binance API + Spot/Futures realtime streams...
