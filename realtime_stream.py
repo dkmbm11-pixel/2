@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
-"""RAM-only Binance Spot and USD-M Futures WebSocket market stream."""
+"""RAM-only Binance Spot and USD-M Futures trade and synchronized depth streams."""
 from __future__ import annotations
+
 import json
 import threading
 import time
 from collections import deque
+from urllib.request import Request, urlopen
 
-# Spot supports combined trade + bookTicker on its standard stream endpoint.
 SPOT_STREAM_URL = "wss://stream.binance.com:9443/stream?streams=btcusdt@trade/btcusdt@bookTicker"
-
-# USD-M Futures now routes trade and public order-book traffic separately.
-# aggTrade belongs to /market (100 ms); bookTicker belongs to /public.
 FUTURES_TRADE_STREAM_URL = "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade"
 FUTURES_BOOK_STREAM_URL = "wss://fstream.binance.com/public/stream?streams=btcusdt@bookTicker"
+SPOT_DEPTH_STREAM_URL = "wss://stream.binance.com:9443/stream?streams=btcusdt@depth@100ms"
+FUTURES_DEPTH_STREAM_URL = "wss://fstream.binance.com/public/stream?streams=btcusdt@depth@100ms"
+
+SPOT_DEPTH_SNAPSHOT_URL = "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=1000"
+FUTURES_DEPTH_SNAPSHOT_URL = "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000"
 
 
 def decode_stream_message(market, raw):
-    """Decode one Binance raw or combined-stream message without mutating state."""
+    """Decode trade, top-of-book and diff-depth events without mutating state."""
     try:
         payload = json.loads(raw) if isinstance(raw, str) else raw
         data = payload.get("data", payload) if isinstance(payload, dict) else {}
@@ -33,6 +36,20 @@ def decode_stream_message(market, raw):
                 "quantity": quantity, "delta_quote": delta,
                 "event_time_ms": int(data.get("T") or data.get("E") or time.time() * 1000),
             }
+        if event == "depthUpdate":
+            first_id = int(data.get("U"))
+            final_id = int(data.get("u"))
+            bids = data.get("b", [])
+            asks = data.get("a", [])
+            if final_id < first_id or not isinstance(bids, list) or not isinstance(asks, list):
+                return None
+            return {
+                "kind": "depth", "market": market,
+                "first_update_id": first_id, "final_update_id": final_id,
+                "previous_update_id": int(data["pu"]) if data.get("pu") is not None else None,
+                "bids": bids, "asks": asks,
+                "event_time_ms": int(data.get("E") or data.get("T") or time.time() * 1000),
+            }
         if event == "bookTicker" or ("b" in data and "a" in data):
             bid, ask = float(data.get("b", 0)), float(data.get("a", 0))
             if bid <= 0 or ask <= bid:
@@ -44,15 +61,17 @@ def decode_stream_message(market, raw):
                 "ask_qty": float(data.get("A", 0) or 0),
                 "event_time_ms": int(data.get("E") or data.get("T") or time.time() * 1000),
             }
-    except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
+    except (TypeError, ValueError, KeyError, json.JSONDecodeError, OverflowError):
         return None
     return None
 
 
 class BinanceRealtimeStream:
-    """Reconnecting public streams; trade and book states are independent and RAM-only."""
+    """Reconnecting public streams with sequence-checked, RAM-only local order books."""
     FRESH_MAX_AGE_MS = 10_000
     FUTURE_CLOCK_TOLERANCE_MS = 2_000
+    MIN_TRADES_1M = 3
+    MAX_BOOK_LEVELS = 2500
 
     def __init__(self, reconnect_seconds=3):
         self.reconnect_seconds = max(1, int(reconnect_seconds))
@@ -62,12 +81,16 @@ class BinanceRealtimeStream:
         self._apps = {}
         self._state = {
             market: {
-                "connected_trade": False, "connected_book": False,
-                "last_trade_ms": None, "last_book_ms": None,
+                "connected_trade": False, "connected_book": False, "connected_depth": False,
+                "last_trade_ms": None, "last_book_ms": None, "last_depth_ms": None,
                 "price": None, "best_bid": None, "best_ask": None,
                 "bid_qty": None, "ask_qty": None,
                 "trades": deque(maxlen=20000),
-                "trade_error": None, "book_error": None,
+                "depth_buffer": deque(maxlen=5000),
+                "depth_levels": {"bids": {}, "asks": {}},
+                "depth_update_id": None, "depth_synced": False,
+                "depth_sync_running": False, "depth_event": threading.Event(),
+                "trade_error": None, "book_error": None, "depth_error": None,
             }
             for market in ("spot", "futures")
         }
@@ -80,6 +103,8 @@ class BinanceRealtimeStream:
             ("spot", SPOT_STREAM_URL, ("trade", "book")),
             ("futures", FUTURES_TRADE_STREAM_URL, ("trade",)),
             ("futures", FUTURES_BOOK_STREAM_URL, ("book",)),
+            ("spot", SPOT_DEPTH_STREAM_URL, ("depth",)),
+            ("futures", FUTURES_DEPTH_STREAM_URL, ("depth",)),
         )
         self._threads = [
             threading.Thread(
@@ -109,14 +134,14 @@ class BinanceRealtimeStream:
         try:
             import websocket
         except ImportError:
-            self._set_connection(
-                market, channels, False, "Missing websocket-client dependency"
-            )
+            self._set_connection(market, channels, False, "Missing websocket-client dependency")
             return
 
         while not self._stop.is_set():
             def on_open(_ws):
                 self._set_connection(market, channels, True)
+                if "depth" in channels:
+                    self._start_depth_sync(market)
 
             def on_message(_ws, message):
                 self._ingest(market, message)
@@ -144,20 +169,198 @@ class BinanceRealtimeStream:
                         self._apps.pop(channel_key, None)
             self._stop.wait(self.reconnect_seconds)
 
+    @staticmethod
+    def _book_side(rows):
+        result = {}
+        for row in rows or []:
+            if not isinstance(row, (list, tuple)) or len(row) < 2:
+                continue
+            price, quantity = float(row[0]), float(row[1])
+            if price <= 0 or quantity < 0:
+                continue
+            if quantity == 0:
+                result.pop(price, None)
+            else:
+                result[price] = quantity
+        return result
+
+    @classmethod
+    def _apply_levels(cls, levels, event):
+        for side, field in (("bids", "bids"), ("asks", "asks")):
+            target = levels[side]
+            for row in event.get(field, []):
+                if not isinstance(row, (list, tuple)) or len(row) < 2:
+                    continue
+                price, quantity = float(row[0]), float(row[1])
+                if price <= 0 or quantity < 0:
+                    continue
+                if quantity == 0:
+                    target.pop(price, None)
+                else:
+                    target[price] = quantity
+            if len(target) > cls.MAX_BOOK_LEVELS:
+                ordered = sorted(target, reverse=(side == "bids"))
+                keep = set(ordered[:cls.MAX_BOOK_LEVELS])
+                for price in tuple(target):
+                    if price not in keep:
+                        target.pop(price, None)
+
+    def _fetch_depth_snapshot(self, market):
+        url = SPOT_DEPTH_SNAPSHOT_URL if market == "spot" else FUTURES_DEPTH_SNAPSHOT_URL
+        request = Request(url, headers={"User-Agent": "BTC-Liquidity-Hunter-1.0"}, method="GET")
+        with urlopen(request, timeout=12) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if not isinstance(payload, dict) or "lastUpdateId" not in payload:
+            raise ValueError("Invalid %s depth snapshot" % market)
+        bids = self._book_side(payload.get("bids", []))
+        asks = self._book_side(payload.get("asks", []))
+        if not bids or not asks:
+            raise ValueError("Empty %s depth snapshot" % market)
+        return int(payload["lastUpdateId"]), {"bids": bids, "asks": asks}
+
+    def _start_depth_sync(self, market):
+        with self._lock:
+            state = self._state[market]
+            if state["depth_sync_running"] or self._stop.is_set():
+                return
+            state["depth_sync_running"] = True
+            state["depth_synced"] = False
+            state["depth_update_id"] = None
+            state["depth_levels"] = {"bids": {}, "asks": {}}
+            state["depth_buffer"].clear()
+            state["depth_event"].clear()
+            state["depth_error"] = None
+        thread = threading.Thread(
+            target=self._sync_depth, args=(market,),
+            name="Binance-%s-depth-sync" % market, daemon=True,
+        )
+        thread.start()
+
+    def _sync_depth(self, market):
+        """Bridge buffered diffs to a REST snapshot and reject any sequence gap."""
+        state = self._state[market]
+        try:
+            while not self._stop.is_set() and state["connected_depth"]:
+                try:
+                    snapshot_id, levels = self._fetch_depth_snapshot(market)
+                except Exception as exc:
+                    with self._lock:
+                        state["depth_error"] = ("Snapshot: " + str(exc))[:240]
+                    self._stop.wait(3)
+                    continue
+
+                need_new_snapshot = False
+                while not self._stop.is_set() and state["connected_depth"]:
+                    state["depth_event"].wait(1.0)
+                    state["depth_event"].clear()
+                    with self._lock:
+                        events = list(state["depth_buffer"])
+                        if not events:
+                            continue
+                        bridge_index = next((
+                            index for index, event in enumerate(events)
+                            if event["final_update_id"] > snapshot_id
+                            and event["first_update_id"] <= snapshot_id + 1 <= event["final_update_id"]
+                        ), None)
+                        if bridge_index is None:
+                            later = [event for event in events if event["final_update_id"] > snapshot_id]
+                            if later and min(event["first_update_id"] for event in later) > snapshot_id + 1:
+                                state["depth_buffer"].clear()
+                                need_new_snapshot = True
+                                break
+                            state["depth_buffer"] = deque(
+                                (event for event in events if event["final_update_id"] > snapshot_id),
+                                maxlen=5000,
+                            )
+                            continue
+
+                        local = {"bids": dict(levels["bids"]), "asks": dict(levels["asks"])}
+                        local_id = snapshot_id
+                        gap = False
+                        for index, event in enumerate(events[bridge_index:]):
+                            final_id = event["final_update_id"]
+                            if final_id <= local_id:
+                                continue
+                            if index == 0:
+                                if not (event["first_update_id"] <= local_id + 1 <= final_id):
+                                    gap = True
+                                    break
+                            elif market == "futures":
+                                if event.get("previous_update_id") != local_id:
+                                    gap = True
+                                    break
+                            elif event["first_update_id"] > local_id + 1:
+                                gap = True
+                                break
+                            self._apply_levels(local, event)
+                            local_id = final_id
+
+                        if gap:
+                            state["depth_buffer"].clear()
+                            need_new_snapshot = True
+                            state["depth_error"] = "Depth update sequence gap; resynchronizing"
+                            break
+
+                        state["depth_levels"] = local
+                        state["depth_update_id"] = local_id
+                        state["depth_synced"] = True
+                        state["last_depth_ms"] = events[-1]["event_time_ms"]
+                        state["depth_buffer"].clear()
+                        state["depth_error"] = None
+                        return
+                if not need_new_snapshot:
+                    break
+        finally:
+            with self._lock:
+                state["depth_sync_running"] = False
+                if not state["depth_synced"] and state["connected_depth"] and not self._stop.is_set():
+                    state["depth_error"] = state["depth_error"] or "Waiting for a continuous depth sequence"
+
     def _ingest(self, market, raw):
         item = decode_stream_message(market, raw)
         if not item:
             return
+        restart_depth_sync = False
         with self._lock:
             state = self._state[market]
             if item["kind"] == "trade":
                 state["last_trade_ms"] = item["event_time_ms"]
                 state["price"] = item["price"]
                 state["trades"].append((item["event_time_ms"], item["delta_quote"]))
-            else:
+            elif item["kind"] == "book":
                 state["last_book_ms"] = item["event_time_ms"]
                 state["best_bid"], state["best_ask"] = item["best_bid"], item["best_ask"]
                 state["bid_qty"], state["ask_qty"] = item["bid_qty"], item["ask_qty"]
+            else:
+                if not state["depth_synced"]:
+                    state["depth_buffer"].append(item)
+                    state["depth_event"].set()
+                    restart_depth_sync = not state["depth_sync_running"]
+                else:
+                    current_id = state["depth_update_id"]
+                    final_id = item["final_update_id"]
+                    if final_id <= current_id:
+                        return
+                    sequence_gap = (
+                        item.get("previous_update_id") != current_id
+                        if market == "futures"
+                        else item["first_update_id"] > current_id + 1
+                    )
+                    if sequence_gap:
+                        state["depth_synced"] = False
+                        state["depth_update_id"] = None
+                        state["depth_levels"] = {"bids": {}, "asks": {}}
+                        state["depth_buffer"].clear()
+                        state["depth_buffer"].append(item)
+                        state["depth_event"].set()
+                        state["depth_error"] = "Depth update sequence gap; resynchronizing"
+                        restart_depth_sync = True
+                    else:
+                        self._apply_levels(state["depth_levels"], item)
+                        state["depth_update_id"] = final_id
+                        state["last_depth_ms"] = item["event_time_ms"]
+        if restart_depth_sync:
+            self._start_depth_sync(market)
 
     @classmethod
     def _is_fresh(cls, timestamp_ms, now_ms):
@@ -165,6 +368,30 @@ class BinanceRealtimeStream:
             return False
         age_ms = now_ms - timestamp_ms
         return -cls.FUTURE_CLOCK_TOLERANCE_MS <= age_ms <= cls.FRESH_MAX_AGE_MS
+
+    @staticmethod
+    def _depth_summary(levels):
+        bids, asks = levels.get("bids", {}), levels.get("asks", {})
+        if not bids or not asks:
+            return None
+        best_bid = max(bids)
+        best_ask = min(asks)
+        if best_bid <= 0 or best_ask <= best_bid:
+            return None
+        mid = (best_bid + best_ask) / 2.0
+        lower, upper = mid * 0.995, mid * 1.005
+        bid_qty = sum(qty for price, qty in bids.items() if price >= lower)
+        ask_qty = sum(qty for price, qty in asks.items() if price <= upper)
+        total = bid_qty + ask_qty
+        coverage = min(bids) <= lower and max(asks) >= upper
+        return {
+            "best_bid": best_bid, "best_ask": best_ask, "mid": mid,
+            "spread_pct": ((best_ask - best_bid) / mid) * 100.0,
+            "bid_qty_0_5pct": bid_qty, "ask_qty_0_5pct": ask_qty,
+            "imbalance": (bid_qty - ask_qty) / total if total else 0.0,
+            "levels_covered_0_5pct": coverage,
+            "source": "sequence-synced websocket depth",
+        }
 
     def snapshot(self, now_ms=None):
         now_ms = int(now_ms or time.time() * 1000)
@@ -174,47 +401,52 @@ class BinanceRealtimeStream:
                 trades = list(state["trades"])
                 d1 = [delta for stamp, delta in trades if now_ms - 60_000 <= stamp <= now_ms + self.FUTURE_CLOCK_TOLERANCE_MS]
                 d5 = [delta for stamp, delta in trades if now_ms - 300_000 <= stamp <= now_ms + self.FUTURE_CLOCK_TOLERANCE_MS]
-                trade_age = now_ms - state["last_trade_ms"] if state["last_trade_ms"] is not None else None
-                book_age = now_ms - state["last_book_ms"] if state["last_book_ms"] is not None else None
                 trade_fresh = self._is_fresh(state["last_trade_ms"], now_ms)
                 book_fresh = self._is_fresh(state["last_book_ms"], now_ms)
-                trade_connected = bool(state["connected_trade"])
-                book_connected = bool(state["connected_book"])
+                depth_fresh = self._is_fresh(state["last_depth_ms"], now_ms)
+                depth = self._depth_summary(state["depth_levels"]) if state["depth_synced"] else None
                 result["markets"][market] = {
-                    "connected": trade_connected and book_connected,
-                    "trade_connected": trade_connected,
-                    "book_connected": book_connected,
-                    "trade_fresh": trade_fresh,
-                    "book_fresh": book_fresh,
-                    "trade_age_ms": trade_age,
-                    "book_age_ms": book_age,
-                    "last_trade_ms": state["last_trade_ms"],
-                    "last_book_ms": state["last_book_ms"],
-                    "fresh": trade_fresh and book_fresh,
+                    "connected": bool(state["connected_trade"] and state["connected_book"] and state["connected_depth"]),
+                    "trade_connected": bool(state["connected_trade"]),
+                    "book_connected": bool(state["connected_book"]),
+                    "depth_connected": bool(state["connected_depth"]),
+                    "trade_fresh": trade_fresh, "book_fresh": book_fresh,
+                    "depth_fresh": depth_fresh,
+                    "trade_age_ms": now_ms - state["last_trade_ms"] if state["last_trade_ms"] is not None else None,
+                    "book_age_ms": now_ms - state["last_book_ms"] if state["last_book_ms"] is not None else None,
+                    "depth_age_ms": now_ms - state["last_depth_ms"] if state["last_depth_ms"] is not None else None,
+                    "depth_synced": bool(state["depth_synced"]),
+                    "depth_update_id": state["depth_update_id"],
+                    "depth_coverage": bool(depth and depth.get("levels_covered_0_5pct")),
+                    "depth_ready": bool(state["connected_depth"] and depth_fresh and state["depth_synced"]
+                                        and depth and depth.get("levels_covered_0_5pct")),
                     "price": state["price"],
                     "best_bid": state["best_bid"], "best_ask": state["best_ask"],
                     "bid_qty": state["bid_qty"], "ask_qty": state["ask_qty"],
-                    # No trade sample is unavailable, not a true zero-delta value.
+                    "depth": depth,
                     "delta_1m_quote": sum(d1) if d1 else None,
                     "delta_5m_quote": sum(d5) if d5 else None,
                     "trade_count_1m": len(d1), "trade_count_5m": len(d5),
                     "trade_error": state["trade_error"], "book_error": state["book_error"],
-                    "error": state["trade_error"] or state["book_error"],
+                    "depth_error": state["depth_error"],
+                    "error": state["trade_error"] or state["book_error"] or state["depth_error"],
                 }
-        result["trade_connected"] = all(
-            item["trade_connected"] for item in result["markets"].values()
+        for channel in ("trade", "book", "depth"):
+            result[channel + "_connected"] = all(
+                item[channel + "_connected"] for item in result["markets"].values()
+            )
+            result[channel + "_fresh"] = all(
+                item[channel + "_fresh"] for item in result["markets"].values()
+            )
+        result["depth_ready"] = all(
+            item["depth_ready"] for item in result["markets"].values()
         )
-        result["book_connected"] = all(
-            item["book_connected"] for item in result["markets"].values()
+        result["connected"] = (
+            result["trade_connected"] and result["book_connected"] and result["depth_connected"]
         )
-        result["trade_fresh"] = all(
-            item["trade_fresh"] for item in result["markets"].values()
+        result["fresh"] = (
+            result["trade_fresh"] and result["book_fresh"] and result["depth_fresh"]
         )
-        result["book_fresh"] = all(
-            item["book_fresh"] for item in result["markets"].values()
-        )
-        result["connected"] = result["trade_connected"] and result["book_connected"]
-        result["fresh"] = result["trade_fresh"] and result["book_fresh"]
         return result
 
     def stop(self):
@@ -227,6 +459,8 @@ class BinanceRealtimeStream:
                 app.close()
             except Exception:
                 pass
+        for state in self._state.values():
+            state["depth_event"].set()
         for thread in self._threads:
             if thread.is_alive():
                 thread.join(timeout=1.0)
