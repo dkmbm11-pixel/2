@@ -152,7 +152,7 @@ class LiquidityHunterApp:
         wall_panel.pack(fill="x", padx=20, pady=(0, 12))
         wall_header = tk.Frame(wall_panel, bg="#172231")
         wall_header.pack(fill="x", padx=12, pady=(9, 5))
-        tk.Label(wall_header, text="WALL EVENTS · BINANCE SPOT + FUTURES",
+        tk.Label(wall_header, text="WALL EVENTS · BINANCE SNAPSHOT + COINGLASS OFFICIAL",
                  bg="#172231", fg="#dce6f2", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.wall_status_var = tk.StringVar(value="Đang chờ snapshot order book đầu tiên...")
         tk.Label(wall_header, textvariable=self.wall_status_var,
@@ -186,6 +186,35 @@ class LiquidityHunterApp:
         self.wall_tree.tag_configure("neutral", foreground="#cbd5e1")
         self._wall_first_render = True
         self._render_wall_events({"baseline_ready": False, "recent_events": [], "tracked_wall_count": {}})
+
+        cg_header = tk.Frame(wall_panel, bg="#172231")
+        cg_header.pack(fill="x", padx=12, pady=(5, 4))
+        tk.Label(cg_header, text="COINGLASS OFFICIAL WALL EVENTS · PLACED / FILLED / PULLED",
+                 bg="#172231", fg="#dce6f2", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.cg_wall_status_var = tk.StringVar(value="Đang chờ đọc tab Wall events...")
+        tk.Label(cg_header, textvariable=self.cg_wall_status_var,
+                 bg="#172231", fg="#9fb2c8", font=("Segoe UI", 8)).pack(side="right")
+        cg_table_frame = tk.Frame(wall_panel, bg="#172231")
+        cg_table_frame.pack(fill="x", padx=10, pady=(0, 10))
+        self.cg_wall_tree = ttk.Treeview(
+            cg_table_frame, columns=("time", "event", "details"),
+            show="headings", height=4
+        )
+        self.cg_wall_tree.heading("time", text="TIME (AS SHOWN)")
+        self.cg_wall_tree.heading("event", text="COINGLASS EVENT")
+        self.cg_wall_tree.heading("details", text="VISIBLE ROW")
+        self.cg_wall_tree.column("time", width=150, minwidth=100, anchor="center", stretch=False)
+        self.cg_wall_tree.column("event", width=110, minwidth=95, anchor="center", stretch=False)
+        self.cg_wall_tree.column("details", width=820, minwidth=300, anchor="w", stretch=True)
+        cg_scroll = ttk.Scrollbar(cg_table_frame, orient="vertical", command=self.cg_wall_tree.yview)
+        self.cg_wall_tree.configure(yscrollcommand=cg_scroll.set)
+        self.cg_wall_tree.pack(side="left", fill="x", expand=True)
+        cg_scroll.pack(side="right", fill="y")
+        self.cg_wall_tree.tag_configure("filled", foreground="#86efac")
+        self.cg_wall_tree.tag_configure("pulled", foreground="#fcd34d")
+        self.cg_wall_tree.tag_configure("placed", foreground="#cbd5e1")
+        self._render_coinglass_wall_events({"tab_found": False, "events": []})
+
 
         lower = tk.Frame(self.root, bg="#101722")
         lower.pack(fill="both", expand=True, padx=20, pady=(0, 12))
@@ -260,6 +289,7 @@ class LiquidityHunterApp:
             snapshot = self.market_data.fetch_snapshot()
             # CoinGlass is optional context: Binance scans remain usable if the browser is unavailable.
             snapshot["coinglass"] = self.coinglass.snapshot()
+            snapshot["coinglass_wall_events"] = self.coinglass.wall_events_snapshot()
             snapshot["wall_events"] = self.wall_monitor.update(snapshot.get("depth", {}), snapshot.get("as_of_ms"))
             analysis = analyze_market(snapshot)
         except Exception as exc:
@@ -342,6 +372,7 @@ class LiquidityHunterApp:
             detail += "Hệ thống không ép tạo tín hiệu khi thiếu xác nhận."
         self.signal_details.configure(text=detail)
         self._render_wall_events(snapshot.get("wall_events", {}))
+        self._render_coinglass_wall_events(snapshot.get("coinglass_wall_events", {}))
 
         ticker = snapshot.get("ticker_24h", {})
         change = ticker.get("priceChangePercent")
@@ -406,7 +437,12 @@ class LiquidityHunterApp:
             lines.append("Largest ask wall: price " + fmt_price(cg.get("largest_ask_wall_price")) + " · size " + fmt_num(cg.get("largest_ask_wall_size"), 2, " USD"))
         lines.append("WebSocket frames observed: %s · connections: %s" % (cg.get("websocket_frame_count", 0), cg.get("websocket_connections", 0)))
         lines.append("Use: CoinGlass visible summary is context only; not scored and not an Entry trigger.")
-        lines.append("Limit: CoinGlass raw Wall Filled/Pulled stream is not decoded.")
+        cg_wall = snapshot.get("coinglass_wall_events", {})
+        lines.append("Official Wall events tab: " + ("tab found" if cg_wall.get("tab_found") else "not available"))
+        lines.append("Visible official event rows: %s" % len(cg_wall.get("events", [])))
+        for event in cg_wall.get("events", [])[:12]:
+            lines.append("%s · %s" % (event.get("event_type", "EVENT"), event.get("row_text", "")))
+        lines.append("Limit: only rows visible in the official tab are read; this is not a complete historical archive.")
         walls = snapshot.get("wall_events", {})
         lines.append("")
         lines.append("BINANCE WALL EVENTS: xem bảng WALL EVENTS riêng phía trên.")
@@ -462,6 +498,39 @@ class LiquidityHunterApp:
             lines.append("")
             lines.append("Top Trader data: optional, requires Binance API key with read-only market data permission.")
         self._write_data_text("\n".join(lines))
+
+
+    def _render_coinglass_wall_events(self, payload):
+        payload = payload if isinstance(payload, dict) else {}
+        events = payload.get("events", [])
+        if not isinstance(events, list):
+            events = []
+        if not payload.get("tab_found"):
+            status = "KHÔNG ĐỌC ĐƯỢC TAB WALL EVENTS"
+        elif not events:
+            status = "TAB ĐÃ MỞ · CHƯA CÓ DÒNG PLACED / FILLED / PULLED HIỂN THỊ"
+        else:
+            status = "TAB OK · %d DÒNG EVENT HIỂN THỊ · RAM ONLY" % len(events)
+        if payload.get("error"):
+            status += " · " + str(payload.get("error"))[:100]
+        self.cg_wall_status_var.set(status)
+        self.cg_wall_tree.delete(*self.cg_wall_tree.get_children())
+        for event in reversed(events[-50:]):
+            event_type = str(event.get("event_type", "EVENT")).upper()
+            tag = event_type.lower() if event_type.lower() in ("filled", "pulled", "placed") else "placed"
+            cells = event.get("cells", [])
+            details = str(event.get("row_text", ""))
+            if not details and isinstance(cells, list):
+                details = " · ".join(str(cell) for cell in cells)
+            time_label = event.get("time_label") or "—"
+            self.cg_wall_tree.insert("", "end", values=(
+                time_label, event_type, details[:500]
+            ), tags=(tag,))
+        if not events:
+            self.cg_wall_tree.insert("", "end", values=(
+                "—", "NO VISIBLE ROWS",
+                "Không suy diễn rằng không có wall event; tab có thể chưa tải hoặc chưa có dòng trong vùng hiển thị."
+            ), tags=("placed",))
 
     def _render_wall_events(self, walls):
         walls = walls if isinstance(walls, dict) else {}

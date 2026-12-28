@@ -3,7 +3,7 @@
 import unittest
 
 from signal_engine import analyze_market, atr, ema
-from coinglass_browser import parse_visible_summary
+from coinglass_browser import parse_visible_summary, parse_visible_wall_events
 from wall_events import WallEventMonitor
 
 
@@ -85,6 +85,36 @@ Imbalance · ±1%
         result = parse_visible_summary("BTC Orderbook Heatmap\\nConnecting\\nLoading…")
         self.assertFalse(result["available"])
         self.assertIsNone(result["imbalance_pct"])
+
+
+    def test_coinglass_wall_events_parser_keeps_only_explicit_event_rows(self):
+        payload = {
+            "tab_found": True,
+            "tab_selected": True,
+            "rows": [
+                {"cells": ["2026-12-28 10:15:00", "Placed", "Bid", "90,000", "$2.1M"],
+                 "text": "2026-12-28 10:15:00 | Placed | Bid | 90,000 | $2.1M"},
+                {"cells": ["2026-12-28 10:16:00", "Filled", "Bid", "90,000", "$2.1M"],
+                 "text": "2026-12-28 10:16:00 | Filled | Bid | 90,000 | $2.1M"},
+                {"cells": ["2026-12-28 10:17:00", "Pulled", "Ask", "91,000", "$1.8M"],
+                 "text": "2026-12-28 10:17:00 | Pulled | Ask | 91,000 | $1.8M"},
+                {"cells": ["No events"], "text": "No events"},
+            ],
+        }
+        result = parse_visible_wall_events(payload)
+        self.assertTrue(result["available"])
+        self.assertTrue(result["tab_found"])
+        self.assertTrue(result["tab_selected"])
+        self.assertEqual([row["event_type"] for row in result["events"]],
+                         ["PLACED", "FILLED", "PULLED"])
+        self.assertEqual(result["events"][0]["time_label"], "2026-12-28 10:15:00")
+        self.assertEqual(len(result["events"]), 3)
+
+    def test_coinglass_wall_events_loading_or_missing_tab_returns_no_events(self):
+        result = parse_visible_wall_events({"tab_found": False, "rows": []})
+        self.assertFalse(result["available"])
+        self.assertFalse(result["tab_found"])
+        self.assertEqual(result["events"], [])
 
     def test_wall_monitor_detects_snapshot_changes_without_claiming_fill_or_pull(self):
         monitor = WallEventMonitor()

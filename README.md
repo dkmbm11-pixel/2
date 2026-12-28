@@ -5,7 +5,8 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 ## Scope
 - The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
 - CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools.
-- Binance Wall Events are shown in a dedicated table in the desktop app, derived from consecutive top-500-level Spot/Futures REST depth snapshots held in RAM: appeared, increased, reduced, disappeared, moved and reloaded. The table shows UTC time, market, Bid/Ask, event, price, size and classification. The sampling interval is normally about 60 seconds. A disappeared wall is not labelled Filled or Pulled. CoinGlass raw Wall Filled/Pulled WebSocket events remain undecoded.
+- The app selects the official CoinGlass **Wall events** tab and reads only visible rows explicitly marked Placed, Filled or Pulled. These rows are shown separately from Binance REST snapshot-derived wall changes; the sources are never merged or re-labelled. If the tab or rows are unavailable, the app reports that state rather than inventing events.
+- Binance Wall Events are shown in a dedicated table in the desktop app, derived from consecutive top-500-level Spot/Futures REST depth snapshots held in RAM: appeared, increased, reduced, disappeared, moved and reloaded. The table shows UTC time, market, Bid/Ask, event, price, size and classification. The sampling interval is normally about 60 seconds. A disappeared wall is not labelled Filled or Pulled. CoinGlass visible Wall events rows are read directly from the official tab when available.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
 - Binance snapshots, raw top-500 depth levels, derived Wall Events, CoinGlass page metrics and short rolling Spot/Futures flow buffers stay in RAM only. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
 - Automatic scan every 60 seconds, plus a manual Refresh button.
@@ -38,6 +39,6 @@ Set BINANCE_API_KEY in the Windows environment before launching. Use a market-da
 ## Validation
 Run: python -m unittest self_test
 
-CoinGlass browser access is verified on the user's Windows machine at runtime. Binance Wall Events are observational changes between REST snapshots and do not influence ENTRY READY decisions. CoinGlass raw order-book and Filled/Pulled events have not been decoded; visible CoinGlass values remain context-only.
+CoinGlass browser access is verified on the user's Windows machine at runtime. Binance Wall Events are observational changes between REST snapshots and do not influence ENTRY READY decisions. CoinGlass Placed/Filled/Pulled rows are read from the visible official tab when available and remain context-only. The app does not call hidden/private endpoints or claim complete historical coverage.
 
 The app is a research/signal tool, not investment advice or an automated execution system.

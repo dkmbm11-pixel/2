@@ -267,8 +267,120 @@ class _CDPPage:
         self.ws.close()
 
 
+def parse_visible_wall_events(payload):
+    """Parse only explicit Placed/Filled/Pulled rows exposed by the visible tab."""
+    payload = payload if isinstance(payload, dict) else {}
+    events, seen = [], set()
+    rows = payload.get("rows", [])
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, dict):
+            continue
+        cells = item.get("cells") if isinstance(item.get("cells"), list) else []
+        cells = [str(cell).strip() for cell in cells if str(cell).strip()]
+        row_text = str(item.get("text") or " | ".join(cells)).strip()
+        if not row_text:
+            continue
+        match = re.search(r"(?<![A-Za-z])(placed|filled|pulled)(?![A-Za-z])", row_text, re.I)
+        if not match:
+            continue
+        key = row_text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        time_label = None
+        for cell in cells:
+            if re.search(r"(?:\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b)", cell):
+                time_label = cell
+                break
+        events.append({
+            "event_type": match.group(1).upper(),
+            "time_label": time_label,
+            "row_text": row_text[:500],
+            "cells": cells[:12],
+            "source": "CoinGlass visible Wall events tab",
+        })
+    return {
+        "available": bool(events),
+        "tab_found": bool(payload.get("tab_found")),
+        "tab_selected": bool(payload.get("tab_selected")),
+        "events": events[-50:],
+        "source": "CoinGlass visible Wall events tab",
+        "note": "Only explicit Placed/Filled/Pulled rows visible in the user's normal browser session are returned; no hidden API or historical archive is queried.",
+        "error": payload.get("error"),
+    }
+
+
+
+_WALL_EVENTS_CLICK_SCRIPT = r"""(()=> {
+  const norm = value => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const visible = el => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  let candidates = [...document.querySelectorAll('button,[role="tab"],[role="button"],[aria-controls]')]
+    .filter(el => visible(el) && norm(el.innerText || el.textContent) === 'wall events');
+  if (!candidates.length) {
+    candidates = [...document.querySelectorAll('span,div')]
+      .filter(el => visible(el) && norm(el.innerText || el.textContent) === 'wall events')
+      .map(el => el.closest('[role="tab"],button,[role="button"],[aria-controls]') || el);
+  }
+  const target = candidates.sort((a,b) => {
+    const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect();
+    return (ar.width*ar.height)-(br.width*br.height);
+  })[0];
+  if (!target) return {tab_found:false,tab_selected:false,clicked:false};
+  const selected = target.getAttribute('aria-selected') === 'true' ||
+    target.getAttribute('data-state') === 'active' ||
+    target.getAttribute('aria-pressed') === 'true';
+  if (!selected) target.click();
+  return {tab_found:true,tab_selected:true,clicked:!selected};
+})()""";
+
+
+_WALL_EVENTS_READ_SCRIPT = r"""(()=> {
+  const visible = el => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const status = /\b(placed|filled|pulled)\b/i;
+  const selectors = 'tr,[role="row"],[class*="row"]';
+  const nodes = [...document.querySelectorAll(selectors)].filter(el => {
+    if (!visible(el)) return false;
+    const text = String(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
+    if (!text || text.length > 500 || !status.test(text)) return false;
+    return ![...el.querySelectorAll(selectors)].some(child => {
+      const t=String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim();
+      return t && t.length < text.length && status.test(t);
+    });
+  });
+  const rows = [];
+  const seen = new Set();
+  for (const node of nodes) {
+    const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    let cells = [...node.children].map(child =>
+      String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim()
+    ).filter(Boolean);
+    if (cells.length < 2) {
+      cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')]
+        .map(cell => String(cell.innerText || cell.textContent || '').replace(/\s+/g,' ').trim())
+        .filter(Boolean);
+    }
+    rows.push({text, cells:cells.slice(0,12)});
+  }
+  return {rows:rows.slice(-50)};
+})()""";
+
+
+
+
 class CoinGlassBrowserFeed:
-    """Launch/attach to Chrome or Edge and read visible CoinGlass summary cards."""
+    """Read visible CoinGlass summary cards and the official Wall events tab."""
     def __init__(self, debug_port=DEBUG_PORT):
         self.debug_port = int(debug_port)
         self._lock = threading.Lock()
@@ -424,7 +536,7 @@ class CoinGlassBrowserFeed:
                     "source": "CoinGlass visible page summary", "page_url": COINGLASS_URL,
                     "websocket_frame_count": self._ws_frames,
                     "websocket_connections": len(self._ws_urls),
-                    "detail": "Đọc các thẻ số liệu hiển thị; raw order-book stream và Filled/Pulled wall events chưa được giải mã.",
+                    "detail": "Đọc các thẻ số liệu hiển thị; Wall events chính thức được đọc riêng từ tab hiển thị khi có dòng sự kiện.",
                     "error": self._error,
                 }
             except Exception as exc:
@@ -434,6 +546,48 @@ class CoinGlassBrowserFeed:
                     "source": "CoinGlass browser", "page_url": COINGLASS_URL,
                     "websocket_frame_count": self._ws_frames,
                     "websocket_connections": len(self._ws_urls), "error": self._error,
+                }
+
+
+    def wall_events_snapshot(self):
+        """Select the visible CoinGlass Wall events tab and read explicit event rows."""
+        with self._lock:
+            now_ms = int(time.time() * 1000)
+            try:
+                self._ensure_connected()
+                click_result = self._cdp.command("Runtime.evaluate", {
+                    "expression": _WALL_EVENTS_CLICK_SCRIPT,
+                    "returnByValue": True,
+                }, timeout=10)
+                click_value = click_result.get("result", {}).get("value", {})
+                if not isinstance(click_value, dict) or not click_value.get("tab_found"):
+                    return parse_visible_wall_events({
+                        "tab_found": False,
+                        "tab_selected": False,
+                        "rows": [],
+                        "error": "Không tìm thấy tab Wall events trong nội dung đang hiển thị.",
+                    })
+                time.sleep(0.25)
+                read_result = self._cdp.command("Runtime.evaluate", {
+                    "expression": _WALL_EVENTS_READ_SCRIPT,
+                    "returnByValue": True,
+                }, timeout=10)
+                read_value = read_result.get("result", {}).get("value", {})
+                payload = dict(read_value) if isinstance(read_value, dict) else {"rows": []}
+                payload["tab_found"] = True
+                payload["tab_selected"] = bool(click_value.get("tab_selected"))
+                parsed = parse_visible_wall_events(payload)
+                parsed["as_of_ms"] = now_ms
+                return parsed
+            except Exception as exc:
+                return {
+                    "available": False,
+                    "tab_found": False,
+                    "tab_selected": False,
+                    "events": [],
+                    "source": "CoinGlass visible Wall events tab",
+                    "as_of_ms": now_ms,
+                    "error": str(exc),
                 }
 
     def close_connection(self):
