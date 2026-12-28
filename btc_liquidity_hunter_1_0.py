@@ -353,41 +353,66 @@ class LiquidityHunterApp:
             futures = markets.get("futures", {})
             spot = markets.get("spot", {})
             price = futures.get("price") or spot.get("price")
-            if price is not None:
-                self._update_market_metric("price", fmt_price(price))
-            # Only let actual recent trade events overwrite the closed-1m-Kline
-            # fallback. bookTicker-only traffic must never turn a missing delta into +0.
+
             if (spot.get("trade_connected") and spot.get("trade_fresh")
-                    and spot.get("trade_count_1m", 0) > 0):
+                    and spot.get("trade_count_1m", 0) >= 3):
                 self._update_market_metric("spot_delta_1m", fmt_delta(spot.get("delta_1m_quote")))
             if (spot.get("trade_connected") and spot.get("trade_fresh")
-                    and spot.get("trade_count_5m", 0) > 0):
+                    and spot.get("trade_count_1m", 0) >= 3
+                    and spot.get("trade_count_5m", 0) >= 3):
                 self._update_market_metric("spot_delta_5m", fmt_delta(spot.get("delta_5m_quote")))
             if (futures.get("trade_connected") and futures.get("trade_fresh")
-                    and futures.get("trade_count_1m", 0) > 0):
+                    and futures.get("trade_count_1m", 0) >= 3):
                 self._update_market_metric("futures_delta_1m", fmt_delta(futures.get("delta_1m_quote")))
             if (futures.get("trade_connected") and futures.get("trade_fresh")
-                    and futures.get("trade_count_5m", 0) > 0):
+                    and futures.get("trade_count_1m", 0) >= 3
+                    and futures.get("trade_count_5m", 0) >= 3):
                 self._update_market_metric("futures_delta_5m", fmt_delta(futures.get("delta_5m_quote")))
-            spot_trade_live = spot.get("trade_connected") and spot.get("trade_fresh")
-            futures_trade_live = futures.get("trade_connected") and futures.get("trade_fresh")
-            books_live = all(
-                markets.get(name, {}).get("book_connected")
+
+            live_trade = all(
+                markets.get(name, {}).get("trade_connected")
+                and markets.get(name, {}).get("trade_fresh")
+                and markets.get(name, {}).get("trade_count_1m", 0) >= 3
+                and markets.get(name, {}).get("trade_count_5m", 0) >= 3
+                for name in ("spot", "futures")
+            )
+            live_depth = all(
+                markets.get(name, {}).get("depth_ready")
                 and markets.get(name, {}).get("book_fresh")
                 for name in ("spot", "futures")
             )
-            if spot_trade_live and futures_trade_live:
-                label = "TRADE STREAM: LIVE"
-                if not books_live:
-                    label += " · BOOK PARTIAL"
-                self.realtime_label.configure(text=label, fg="#4ade80" if books_live else "#fbbf24")
+            if live_trade and live_depth:
+                self.realtime_label.configure(text="TRADE DELTA + DEPTH: LIVE", fg="#4ade80")
+            elif live_trade:
+                self.realtime_label.configure(text="TRADE DELTA: LIVE · DEPTH: SYNCING", fg="#fbbf24")
             else:
-                spot_state = "LIVE" if spot_trade_live else "WAIT"
-                futures_state = "LIVE" if futures_trade_live else "WAIT"
                 self.realtime_label.configure(
-                    text="SPOT TRADE: %s · FUTURES TRADE: %s" % (spot_state, futures_state),
-                    fg="#fbbf24" if spot_trade_live or futures_trade_live else "#fb923c",
+                    text="TRADE DELTA: WAIT · DEPTH: %s" % ("LIVE" if live_depth else "SYNCING"),
+                    fg="#fbbf24" if live_depth else "#fb923c",
                 )
+
+            # Refresh the signal from live inputs, never from stale book or trade values.
+            if self.last_snapshot is not None:
+                snapshot = self.last_snapshot
+                snapshot["realtime"] = live
+                snapshot.setdefault("depth", {})
+                for name in ("spot", "futures"):
+                    row = markets.get(name, {})
+                    snapshot["depth"][name] = row.get("depth") if row.get("depth_ready") else None
+                    if (row.get("trade_connected") and row.get("trade_fresh")
+                            and row.get("trade_count_1m", 0) >= 3
+                            and row.get("trade_count_5m", 0) >= 3):
+                        flow_row = snapshot.setdefault("flow", {}).setdefault(name, {})
+                        flow_row["delta_1m_quote"] = row.get("delta_1m_quote")
+                        flow_row["delta_5m_quote"] = row.get("delta_5m_quote")
+                        flow_row["source"] = "realtime websocket trade"
+                        flow_row["trade_count_1m"] = row.get("trade_count_1m", 0)
+                        flow_row["trade_count_5m"] = row.get("trade_count_5m", 0)
+                        flow_row.setdefault("current", {})["delta_quote"] = row.get("delta_1m_quote")
+                self.last_analysis = analyze_market(snapshot)
+                if price is not None:
+                    self.last_analysis["price"] = price
+                self._render(snapshot, self.last_analysis)
         except Exception:
             self.realtime_label.configure(text="REALTIME STREAM: UNAVAILABLE", fg="#fb7185")
         self._schedule_realtime_tick()
@@ -454,8 +479,10 @@ class LiquidityHunterApp:
                 key_color = "#93a7bd"
             self.api_key_status.configure(text=key_status, fg=key_color)
             self._render(snapshot, analysis)
-            if snapshot.get("critical_ok"):
-                self._set_status("BINANCE DATA OK", good=True)
+            if analysis.get("entry_data_ok"):
+                self._set_status("BINANCE DATA + REALTIME OK", good=True)
+            elif snapshot.get("critical_ok"):
+                self._set_status("REST DATA OK · REALTIME CHƯA ĐỦ")
             else:
                 self._set_status("BINANCE DATA CHƯA ĐỦ")
         self.last_scan_label.configure(text="Lượt %d · %s" % (
@@ -543,12 +570,16 @@ class LiquidityHunterApp:
             if not isinstance(row, dict) or row.get("longShortRatio") is None:
                 return "—"
             ratio = fmt_num(row.get("longShortRatio"), 3, "x")
+            trend15 = fmt_num(row.get("change_15m_pct"), 2, "%")
+            trend1h = fmt_num(row.get("change_1h_pct"), 2, "%")
             try:
                 long_pct = float(row.get("longAccount")) * 100.0
                 short_pct = float(row.get("shortAccount")) * 100.0
-                return "%s · L %.1f%% / S %.1f%%" % (ratio, long_pct, short_pct)
+                return "%s · L %.1f%% / S %.1f%% · Δ15M %s · Δ1H %s" % (
+                    ratio, long_pct, short_pct, trend15, trend1h
+                )
             except (TypeError, ValueError):
-                return ratio
+                return "%s · Δ15M %s · Δ1H %s" % (ratio, trend15, trend1h)
 
         def depth_value(row, field, digits=3, suffix=" BTC"):
             value = row.get(field) if isinstance(row, dict) else None
@@ -569,7 +600,7 @@ class LiquidityHunterApp:
             "futures_delta_1m": fmt_delta(futures_flow.get("delta_1m_quote")),
             "futures_delta_5m": fmt_delta(futures_flow.get("delta_5m_quote")),
             "futures_delta_15m": fmt_delta(futures_flow.get("delta_15m_quote")),
-            "taker_ratio": fmt_num(taker.get("buySellRatio"), 3, "x"),
+            "taker_ratio": fmt_num(taker.get("buySellRatio"), 3, "x") + " · Δ15M " + fmt_num(taker.get("change_15m_pct"), 2, "%") + " · Δ1H " + fmt_num(taker.get("change_1h_pct"), 2, "%"),
             "oi": fmt_num(oi.get("current"), 2, " BTC"),
             "oi_5m": fmt_num(oi.get("change_5m_pct"), 3, "%"),
             "oi_15m": fmt_num(oi.get("change_15m_pct"), 3, "%"),
@@ -577,7 +608,7 @@ class LiquidityHunterApp:
             "funding": fmt_num(
                 funding.get("rate") * 100.0 if funding.get("rate") is not None else None,
                 5, "%"
-            ),
+            ) + " · Δprev " + fmt_num((funding.get("change_since_previous") * 100.0) if funding.get("change_since_previous") is not None else None, 5, "%"),
             "global_long_short": ratio_display(global_ls),
             "top_trader_account": ratio_display(top_account),
             "top_trader_position": ratio_display(top_position),
@@ -610,6 +641,10 @@ class LiquidityHunterApp:
             ("Setup", long_result.get("setup", "—"), short_result.get("setup", "—")),
             ("1M confirm", "Có" if any("1M đã phá" in s for s in long_result.get("reasons", [])) else "Không",
              "Có" if any("1M đã phá" in s for s in short_result.get("reasons", [])) else "Không"),
+            ("Realtime Delta", "OK" if long_result.get("flow", {}).get("realtime_ready") else "WAIT",
+             "OK" if short_result.get("flow", {}).get("realtime_ready") else "WAIT"),
+            ("Dynamic Depth", "OK" if long_result.get("live_market_quality", {}).get("ok") else "WAIT",
+             "OK" if short_result.get("live_market_quality", {}).get("ok") else "WAIT"),
             ("Flow confirm", "Có" if long_result.get("flow", {}).get("confirmed") else "Không",
              "Có" if short_result.get("flow", {}).get("confirmed") else "Không"),
             ("Entry status", "READY" if long_result.get("ready") else "WAIT",
@@ -624,15 +659,30 @@ class LiquidityHunterApp:
         lines.append("As of: " + utc_text(snapshot.get("as_of_ms")))
         lines.append("Required datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
         lines.append("Top Trader data: " + ("API key configured" if snapshot.get("api_key_configured") else "API key not set; other public data remains active"))
-        lines.append("Flow source: closed 1M Kline taker-buy quote volume")
+        live_markets = (snapshot.get("realtime") or {}).get("markets", {})
+        lines.append("Flow source: realtime Spot trade + Futures aggTrade when fresh; closed 1M Kline is display fallback only")
+        for name in ("spot", "futures"):
+            live_row = live_markets.get(name, {})
+            lines.append("%s trade: %s · trades 1M %s · age %sms" % (
+                name.upper(), "LIVE" if live_row.get("trade_fresh") else "STALE/WAIT",
+                live_row.get("trade_count_1m", 0), live_row.get("trade_age_ms", "—")
+            ))
+            lines.append("%s depth: %s · synced %s · coverage ±0.5%% %s" % (
+                name.upper(), "LIVE" if live_row.get("depth_ready") else "WAIT",
+                live_row.get("depth_synced", False), live_row.get("depth_coverage", False)
+            ))
         lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
             flow.get("spot", {}).get("sample_count_5m", 0),
             flow.get("futures", {}).get("sample_count_5m", 0),
         ))
         if snapshot.get("missing_required"):
             lines.append("")
-            lines.append("MISSING REQUIRED:")
+            lines.append("MISSING / STALE REQUIRED DATA:")
             lines.extend("• " + item for item in snapshot["missing_required"])
+        if snapshot.get("optional_missing"):
+            lines.append("")
+            lines.append("OPTIONAL DATA:")
+            lines.extend("• " + item for item in snapshot["optional_missing"])
         errors = snapshot.get("errors", {})
         if errors:
             lines.append("")
