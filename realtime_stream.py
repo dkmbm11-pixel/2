@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from collections import deque
@@ -14,7 +15,7 @@ FUTURES_BOOK_STREAM_URL = "wss://fstream.binance.com/public/stream?streams=btcus
 SPOT_DEPTH_STREAM_URL = "wss://stream.binance.com:9443/stream?streams=btcusdt@depth@100ms"
 FUTURES_DEPTH_STREAM_URL = "wss://fstream.binance.com/public/stream?streams=btcusdt@depth@100ms"
 
-SPOT_DEPTH_SNAPSHOT_URL = "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=1000"
+SPOT_DEPTH_SNAPSHOT_URL = "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=5000"
 FUTURES_DEPTH_SNAPSHOT_URL = "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000"
 
 
@@ -42,6 +43,24 @@ def decode_stream_message(market, raw):
             bids = data.get("b", [])
             asks = data.get("a", [])
             if final_id < first_id or not isinstance(bids, list) or not isinstance(asks, list):
+                return None
+
+            def validate_levels(rows):
+                checked = []
+                for row in rows:
+                    if not isinstance(row, (list, tuple)) or len(row) < 2:
+                        return None
+                    price, quantity = float(row[0]), float(row[1])
+                    if not math.isfinite(price) or not math.isfinite(quantity):
+                        return None
+                    if price <= 0 or quantity < 0:
+                        return None
+                    checked.append([price, quantity])
+                return checked
+
+            bids = validate_levels(bids)
+            asks = validate_levels(asks)
+            if bids is None or asks is None:
                 return None
             return {
                 "kind": "depth", "market": market,
@@ -175,8 +194,11 @@ class BinanceRealtimeStream:
         for row in rows or []:
             if not isinstance(row, (list, tuple)) or len(row) < 2:
                 continue
-            price, quantity = float(row[0]), float(row[1])
-            if price <= 0 or quantity < 0:
+            try:
+                price, quantity = float(row[0]), float(row[1])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity < 0:
                 continue
             if quantity == 0:
                 result.pop(price, None)
@@ -191,8 +213,11 @@ class BinanceRealtimeStream:
             for row in event.get(field, []):
                 if not isinstance(row, (list, tuple)) or len(row) < 2:
                     continue
-                price, quantity = float(row[0]), float(row[1])
-                if price <= 0 or quantity < 0:
+                try:
+                    price, quantity = float(row[0]), float(row[1])
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity < 0:
                     continue
                 if quantity == 0:
                     target.pop(price, None)
@@ -218,7 +243,7 @@ class BinanceRealtimeStream:
             raise ValueError("Empty %s depth snapshot" % market)
         return int(payload["lastUpdateId"]), {"bids": bids, "asks": asks}
 
-    def _start_depth_sync(self, market):
+    def _start_depth_sync(self, market, preserve_buffer=False):
         with self._lock:
             state = self._state[market]
             if state["depth_sync_running"] or self._stop.is_set():
@@ -227,7 +252,8 @@ class BinanceRealtimeStream:
             state["depth_synced"] = False
             state["depth_update_id"] = None
             state["depth_levels"] = {"bids": {}, "asks": {}}
-            state["depth_buffer"].clear()
+            if not preserve_buffer:
+                state["depth_buffer"].clear()
             state["depth_event"].clear()
             state["depth_error"] = None
         thread = threading.Thread(
@@ -360,7 +386,7 @@ class BinanceRealtimeStream:
                         state["depth_update_id"] = final_id
                         state["last_depth_ms"] = item["event_time_ms"]
         if restart_depth_sync:
-            self._start_depth_sync(market)
+            self._start_depth_sync(market, preserve_buffer=True)
 
     @classmethod
     def _is_fresh(cls, timestamp_ms, now_ms):
