@@ -19,6 +19,7 @@ from realtime_stream import BinanceRealtimeStream
 APP_VERSION = "1.0.0"
 APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"
 SCAN_INTERVAL_MS = 60_000
+WALL_EVENTS_INTERVAL_MS = 10_000
 
 
 def fmt_price(value):
@@ -68,10 +69,19 @@ class LiquidityHunterApp:
         self.last_analysis = None
         self.scan_count = 0
         self._timer_id = None
+        self._wall_events_timer_id = None
+        self.wall_events_running = False
+        self.latest_wall_events = {
+            "available": False, "tab_found": False, "tab_selected": False,
+            "events": [], "source": "CoinGlass visible Wall events tab",
+        }
+        self._closing = False
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._schedule_realtime_tick()
         self._set_status("Đang khởi tạo — Binance API + CoinGlass browser, không lưu database.")
+        self._request_wall_events_scan()
+        self._schedule_wall_events_tick()
         self.request_scan("Khởi động")
         self._schedule_next_scan()
 
@@ -198,7 +208,7 @@ class LiquidityHunterApp:
         cg_table_frame.pack(fill="x", padx=8, pady=(0, 8))
         self.cg_data_tree = ttk.Treeview(
             cg_table_frame, columns=("metric", "value", "detail"),
-            show="headings", height=6
+            show="headings", height=5
         )
         self.cg_data_tree.heading("metric", text="DỮ LIỆU")
         self.cg_data_tree.heading("value", text="GIÁ TRỊ")
@@ -209,7 +219,6 @@ class LiquidityHunterApp:
         self.cg_data_tree.pack(fill="x", expand=True)
         self._cg_metric_items = {}
         for key, label in (
-            ("last_price", "Last price"),
             ("bid_depth", "Bid depth ±0.5%"),
             ("ask_depth", "Ask depth ±0.5%"),
             ("imbalance", "Imbalance ±0.5%"),
@@ -288,7 +297,6 @@ class LiquidityHunterApp:
             "LIVE · VISIBLE PAGE" if available else "CHƯA CÓ SỐ LIỆU"
         )
         rows = {
-            "last_price": (fmt_price(payload.get("last_price")), "BTCUSDT Perp"),
             "bid_depth": (fmt_num(payload.get("bid_depth"), 2, " USD"), "Below · ±0.5%"),
             "ask_depth": (fmt_num(payload.get("ask_depth"), 2, " USD"), "Above · ±0.5%"),
             "imbalance": (fmt_num(payload.get("imbalance_pct"), 2, "%"), "±0.5%"),
@@ -337,6 +345,7 @@ class LiquidityHunterApp:
         self._schedule_realtime_tick()
 
     def _manual_refresh(self):
+        self._request_wall_events_scan()
         self.request_scan("Refresh thủ công")
 
     def _open_coinglass(self):
@@ -371,14 +380,81 @@ class LiquidityHunterApp:
         try:
             snapshot = self.market_data.fetch_snapshot()
             snapshot['realtime'] = self.realtime.snapshot()
-            # CoinGlass is optional context: Binance scans remain usable if the browser is unavailable.
+            # CoinGlass numeric summary remains on the 60-second market scan.
             snapshot["coinglass"] = self.coinglass.snapshot()
-            snapshot["coinglass_wall_events"] = self.coinglass.wall_events_snapshot()
+            # Wall Events are polled independently and cached in RAM at 10-second cadence.
+            snapshot["coinglass_wall_events"] = dict(self.latest_wall_events)
             analysis = analyze_market(snapshot)
         except Exception as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
             error += "\n" + traceback.format_exc(limit=3)
         self.root.after(0, self._scan_finished, source, snapshot, analysis, error)
+
+    def _request_wall_events_scan(self):
+        """Start one CoinGlass Wall Events read without overlapping another."""
+        if self._closing or self.wall_events_running:
+            return
+        self.wall_events_running = True
+        worker = threading.Thread(
+            target=self._wall_events_worker,
+            name="CoinGlass-Wall-Events",
+            daemon=True,
+        )
+        worker.start()
+
+    def _wall_events_worker(self):
+        try:
+            payload = self.coinglass.wall_events_snapshot()
+        except Exception as exc:
+            payload = {
+                "available": False, "tab_found": False, "tab_selected": False,
+                "events": [], "source": "CoinGlass visible Wall events tab",
+                "error": "%s: %s" % (type(exc).__name__, exc),
+            }
+        if self._closing:
+            return
+        try:
+            self.root.after(0, self._wall_events_finished, payload)
+        except tk.TclError:
+            pass
+
+    def _wall_events_finished(self, payload):
+        self.wall_events_running = False
+        if self._closing:
+            return
+        if not isinstance(payload, dict):
+            return
+        self.latest_wall_events = payload
+        if self.last_snapshot is not None:
+            # Re-score with the newest Wall Events and the current WebSocket price
+            # without issuing another Binance REST snapshot.
+            self.last_snapshot["coinglass_wall_events"] = payload
+            self.last_snapshot["realtime"] = self.realtime.snapshot()
+            self.last_analysis = analyze_market(self.last_snapshot)
+            self._render(self.last_snapshot, self.last_analysis)
+        else:
+            self._render_coinglass_wall_events(payload)
+
+    def _schedule_wall_events_tick(self):
+        if self._closing:
+            return
+        if self._wall_events_timer_id is not None:
+            try:
+                self.root.after_cancel(self._wall_events_timer_id)
+            except tk.TclError:
+                pass
+        self._wall_events_timer_id = self.root.after(
+            WALL_EVENTS_INTERVAL_MS, self._wall_events_tick
+        )
+
+    def _wall_events_tick(self):
+        self._wall_events_timer_id = None
+        if self._closing:
+            return
+        # If the previous browser read is still running, skip this tick.
+        # The next interval will retry; no queue of stale reads is created.
+        self._request_wall_events_scan()
+        self._schedule_wall_events_tick()
 
     def _scan_finished(self, source, snapshot, analysis, error):
         self.scan_running = False
@@ -388,6 +464,10 @@ class LiquidityHunterApp:
             self._set_status("LỖI QUÉT — kiểm tra kết nối")
             self._write_data_text(error)
         else:
+            # Use the most recent independently collected Wall Events result.
+            snapshot["coinglass_wall_events"] = self.latest_wall_events
+            snapshot["realtime"] = self.realtime.snapshot()
+            analysis = analyze_market(snapshot)
             self.last_snapshot = snapshot
             self.last_analysis = analysis
             self._render(snapshot, analysis)
@@ -514,7 +594,6 @@ class LiquidityHunterApp:
         lines.append("Connection: " + ("connected" if cg.get("connected") else "not connected"))
         lines.append("Visible metrics: " + ("available" if cg.get("available") else "not available"))
         if cg.get("available"):
-            lines.append("CoinGlass price: " + fmt_price(cg.get("last_price")))
             lines.append("Bid depth ±0.5%: " + fmt_num(cg.get("bid_depth"), 2, " USD"))
             lines.append("Ask depth ±0.5%: " + fmt_num(cg.get("ask_depth"), 2, " USD"))
             lines.append("Orderbook imbalance ±0.5%: " + fmt_num(cg.get("imbalance_pct"), 2, "%"))
@@ -603,6 +682,13 @@ class LiquidityHunterApp:
         self.data_text.configure(state="disabled")
 
     def _close(self):
+        self._closing = True
+        for timer_id in (self._timer_id, self._wall_events_timer_id):
+            if timer_id is not None:
+                try:
+                    self.root.after_cancel(timer_id)
+                except tk.TclError:
+                    pass
         self.realtime.stop()
         self.coinglass.close_connection()
         self.root.destroy()
