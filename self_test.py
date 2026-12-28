@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
 import unittest
+from datetime import datetime
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import parse_visible_summary, parse_visible_wall_events
@@ -135,10 +136,13 @@ Imbalance · ±1%
 
     def test_coinglass_wall_events_support_and_conflict_scoring(self):
         from signal_engine import _coinglass_wall_confirmation
+        now_ms = datetime.now().timestamp() * 1000.0
+        event_time = datetime.fromtimestamp(now_ms / 1000.0).strftime("%Y-%m-%d %H:%M:%S")
         payload = {
             "available": True, "tab_found": True, "tab_selected": True,
-            "events": [{"event_type": "FILLED", "cells": [
-                "2026-12-28 10:15:00", "Filled", "Bid", "90,000", "$2.1M"
+            "as_of_ms": now_ms,
+            "events": [{"event_type": "FILLED", "time_label": event_time, "cells": [
+                event_time, "Filled", "Bid", "90,000", "$2.1M"
             ], "row_text": "Filled Bid 90,000 $2.1M"}],
         }
         result = _coinglass_wall_confirmation({"coinglass_wall_events": payload}, "LONG", 90010)
@@ -149,6 +153,26 @@ Imbalance · ±1%
         self.assertEqual(far["points"], 0)
         unavailable = _coinglass_wall_confirmation({}, "LONG", 90000)
         self.assertEqual(unavailable["points"], 0)
+
+    def test_coinglass_wall_events_ignore_old_or_unparseable_timestamps(self):
+        from signal_engine import _coinglass_wall_confirmation
+        now_ms = datetime.now().timestamp() * 1000.0
+        old_payload = {
+            "available": True, "tab_found": True, "tab_selected": True,
+            "as_of_ms": now_ms,
+            "events": [{"event_type": "FILLED", "time_label": "2020-01-01 00:00:00",
+                        "cells": ["2020-01-01 00:00:00", "Filled", "Bid", "90,000"],
+                        "row_text": "Filled Bid 90,000"}],
+        }
+        unknown_payload = {
+            "available": True, "tab_found": True, "tab_selected": True,
+            "as_of_ms": now_ms,
+            "events": [{"event_type": "FILLED", "time_label": "just now",
+                        "cells": ["just now", "Filled", "Bid", "90,000"],
+                        "row_text": "Filled Bid 90,000"}],
+        }
+        self.assertEqual(_coinglass_wall_confirmation({"coinglass_wall_events": old_payload}, "LONG", 90000)["points"], 0)
+        self.assertEqual(_coinglass_wall_confirmation({"coinglass_wall_events": unknown_payload}, "LONG", 90000)["points"], 0)
 
     def test_output_contains_both_sides_and_engine_version(self):
         result = analyze_market({"critical_ok": False, "spot_klines": {}, "futures_klines": {}, "flow": {}})
