@@ -164,43 +164,93 @@ class LiquidityHunterApp:
 
         content = tk.Frame(self.root, bg="#101722")
         content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
-        content.grid_columnconfigure(0, weight=1, minsize=330)
+        content.grid_columnconfigure(0, weight=3, minsize=560)
+        content.grid_columnconfigure(1, weight=2, minsize=320)
         content.grid_rowconfigure(0, weight=1)
 
-        left = tk.Frame(content, bg="#101722")
-        left.grid(row=0, column=0, sticky="nsew")
-
-        market_panel = tk.Frame(left, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        market_panel.pack(fill="x", pady=(0, 7))
-        tk.Label(market_panel, text="BINANCE MARKET SNAPSHOT", bg="#172231", fg="#dce6f2",
+        market_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        market_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
+        tk.Label(market_panel, text="BINANCE MARKET DATA · BTCUSDT", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
         market_frame = tk.Frame(market_panel, bg="#172231")
-        market_frame.pack(fill="x", padx=8, pady=(0, 8))
-        self.market_tree = ttk.Treeview(market_frame, columns=("metric", "value"),
-                                        show="headings", height=8)
-        self.market_tree.heading("metric", text="METRIC")
-        self.market_tree.heading("value", text="VALUE")
-        self.market_tree.column("metric", width=150, minwidth=125, anchor="w", stretch=True)
-        self.market_tree.column("value", width=170, minwidth=125, anchor="e", stretch=True)
-        self.market_tree.pack(fill="x", expand=True)
-        self.market_metric_labels = {
-            "price": "BTC price",
-            "change": "24H change",
-            "spot_delta": "Spot Delta 5M",
-            "futures_delta": "Futures Delta 5M",
-            "oi": "Open Interest",
-            "funding": "Funding rate",
-            "long_short": "Global Long/Short",
-            "book": "Binance depth imbalance",
-        }
-        self._market_metric_items = {}
-        for key, label in self.market_metric_labels.items():
-            self._market_metric_items[key] = self.market_tree.insert(
-                "", "end", iid=key, values=(label, "—")
-            )
+        market_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.market_tree = ttk.Treeview(
+            market_frame,
+            columns=("metric_a", "value_a", "metric_b", "value_b"),
+            show="headings",
+            height=21,
+        )
+        for column, heading in (
+            ("metric_a", "METRIC"), ("value_a", "VALUE"),
+            ("metric_b", "METRIC"), ("value_b", "VALUE"),
+        ):
+            self.market_tree.heading(column, text=heading)
+        self.market_tree.column("metric_a", width=142, minwidth=105, anchor="w", stretch=True)
+        self.market_tree.column("value_a", width=122, minwidth=95, anchor="e", stretch=True)
+        self.market_tree.column("metric_b", width=142, minwidth=105, anchor="w", stretch=True)
+        self.market_tree.column("value_b", width=122, minwidth=95, anchor="e", stretch=True)
+        self.market_tree.tag_configure(
+            "section", background="#243448", foreground="#93c5fd",
+            font=("Segoe UI", 8, "bold")
+        )
+        market_scroll = ttk.Scrollbar(market_frame, orient="vertical", command=self.market_tree.yview)
+        self.market_tree.configure(yscrollcommand=market_scroll.set)
+        self.market_tree.pack(side="left", fill="both", expand=True)
+        market_scroll.pack(side="right", fill="y")
 
-        score_panel = tk.Frame(left, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        score_panel.pack(fill="both", expand=True)
+        market_sections = [
+            ("PRICE", [
+                [("price", "BTC Price"), ("change", "24H Change")],
+                [("mark_price", "Mark Price"), ("index_price", "Index Price")],
+                [("basis", "Futures Basis"), None],
+            ]),
+            ("FLOW", [
+                [("spot_delta_1m", "Spot Delta 1M"), ("spot_delta_5m", "Spot Delta 5M")],
+                [("spot_delta_15m", "Spot Delta 15M"), ("futures_delta_1m", "Futures Delta 1M")],
+                [("futures_delta_5m", "Futures Delta 5M"), ("futures_delta_15m", "Futures Delta 15M")],
+                [("taker_ratio", "Taker Buy/Sell 5M"), None],
+            ]),
+            ("DERIVATIVES", [
+                [("oi", "Open Interest"), ("oi_5m", "OI Change 5M")],
+                [("oi_15m", "OI Change 15M"), ("oi_1h", "OI Change 1H")],
+                [("funding", "Funding Rate"), ("global_long_short", "Global Long/Short")],
+                [("top_trader_account", "Top Trader Account"), ("top_trader_position", "Top Trader Position")],
+            ]),
+            ("LIQUIDITY · SPOT / FUTURES DEPTH ±0.5%", [
+                [("spot_best_bid", "Spot Best Bid"), ("spot_best_ask", "Spot Best Ask")],
+                [("spot_bid_depth", "Spot Bid Depth"), ("spot_ask_depth", "Spot Ask Depth")],
+                [("spot_imbalance", "Spot Imbalance"), ("spot_spread", "Spot Spread")],
+                [("futures_best_bid", "Futures Best Bid"), ("futures_best_ask", "Futures Best Ask")],
+                [("futures_bid_depth", "Futures Bid Depth"), ("futures_ask_depth", "Futures Ask Depth")],
+                [("futures_imbalance", "Futures Imbalance"), ("futures_spread", "Futures Spread")],
+            ]),
+        ]
+        self._market_metric_items = {}
+        row_number = 0
+        for section, section_rows in market_sections:
+            self.market_tree.insert(
+                "", "end", iid="section_%d" % row_number,
+                values=(section, "", "", ""), tags=("section",)
+            )
+            row_number += 1
+            for pair in section_rows:
+                left_metric, right_metric = pair
+                left_label = left_metric[1] if left_metric else ""
+                right_label = right_metric[1] if right_metric else ""
+                iid = "metric_row_%d" % row_number
+                self.market_tree.insert(
+                    "", "end", iid=iid,
+                    values=(left_label, "—" if left_metric else "",
+                            right_label, "—" if right_metric else "")
+                )
+                if left_metric:
+                    self._market_metric_items[left_metric[0]] = (iid, 1)
+                if right_metric:
+                    self._market_metric_items[right_metric[0]] = (iid, 3)
+                row_number += 1
+
+        score_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        score_panel.grid(row=0, column=1, sticky="nsew")
         tk.Label(score_panel, text="ENTRY SCORE", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
         self.score_tree = ttk.Treeview(score_panel, columns=("long", "short"),
@@ -276,10 +326,15 @@ class LiquidityHunterApp:
         self.request_scan("Xóa Binance API key")
 
     def _update_market_metric(self, key, value):
-        item = self._market_metric_items.get(key)
-        label = self.market_metric_labels.get(key, key)
-        if item:
-            self.market_tree.item(item, values=(label, value))
+        target = self._market_metric_items.get(key)
+        if not target:
+            return
+        item, value_column = target
+        values = list(self.market_tree.item(item, "values"))
+        if len(values) <= value_column:
+            return
+        values[value_column] = value
+        self.market_tree.item(item, values=values)
 
     def _set_status(self, text, good=False):
         self.status_label.configure(
@@ -303,11 +358,17 @@ class LiquidityHunterApp:
             # Only let actual recent trade events overwrite the closed-1m-Kline
             # fallback. bookTicker-only traffic must never turn a missing delta into +0.
             if (spot.get("trade_connected") and spot.get("trade_fresh")
-                    and spot.get("trade_count_5m", 0) > 0 and spot.get("delta_5m_quote") is not None):
-                self._update_market_metric("spot_delta", fmt_delta(spot.get("delta_5m_quote")))
+                    and spot.get("trade_count_1m", 0) > 0):
+                self._update_market_metric("spot_delta_1m", fmt_delta(spot.get("delta_1m_quote")))
+            if (spot.get("trade_connected") and spot.get("trade_fresh")
+                    and spot.get("trade_count_5m", 0) > 0):
+                self._update_market_metric("spot_delta_5m", fmt_delta(spot.get("delta_5m_quote")))
             if (futures.get("trade_connected") and futures.get("trade_fresh")
-                    and futures.get("trade_count_5m", 0) > 0 and futures.get("delta_5m_quote") is not None):
-                self._update_market_metric("futures_delta", fmt_delta(futures.get("delta_5m_quote")))
+                    and futures.get("trade_count_1m", 0) > 0):
+                self._update_market_metric("futures_delta_1m", fmt_delta(futures.get("delta_1m_quote")))
+            if (futures.get("trade_connected") and futures.get("trade_fresh")
+                    and futures.get("trade_count_5m", 0) > 0):
+                self._update_market_metric("futures_delta_5m", fmt_delta(futures.get("delta_5m_quote")))
             spot_trade_live = spot.get("trade_connected") and spot.get("trade_fresh")
             futures_trade_live = futures.get("trade_connected") and futures.get("trade_fresh")
             books_live = all(
@@ -456,24 +517,88 @@ class LiquidityHunterApp:
         ticker = snapshot.get("ticker_24h", {})
         change = ticker.get("priceChangePercent")
         flow = snapshot.get("flow", {})
+        spot_flow = flow.get("spot", {})
+        futures_flow = flow.get("futures", {})
         oi = snapshot.get("open_interest", {})
         funding = snapshot.get("funding", {})
-        ls = snapshot.get("global_long_short") or {}
-        spot_depth = snapshot.get("depth", {}).get("spot") or {}
-        futures_depth = snapshot.get("depth", {}).get("futures") or {}
-        depth_values = [v.get("imbalance") for v in (spot_depth, futures_depth) if v.get("imbalance") is not None]
-        depth_avg = sum(depth_values) / len(depth_values) if depth_values else None
+        taker = snapshot.get("taker_ratio") or {}
+        global_ls = snapshot.get("global_long_short") or {}
+        top_account = snapshot.get("top_trader_account") or {}
+        top_position = snapshot.get("top_trader_position") or {}
+        depth = snapshot.get("depth", {})
+        spot_depth = depth.get("spot") or {}
+        futures_depth = depth.get("futures") or {}
+        mark_price = funding.get("mark_price")
+        index_price = funding.get("index_price")
+        basis = (
+            (mark_price - index_price)
+            if mark_price is not None and index_price is not None else None
+        )
+        basis_pct = (
+            basis / index_price * 100.0
+            if basis is not None and index_price else None
+        )
+
+        def ratio_display(row):
+            if not isinstance(row, dict) or row.get("longShortRatio") is None:
+                return "—"
+            ratio = fmt_num(row.get("longShortRatio"), 3, "x")
+            try:
+                long_pct = float(row.get("longAccount")) * 100.0
+                short_pct = float(row.get("shortAccount")) * 100.0
+                return "%s · L %.1f%% / S %.1f%%" % (ratio, long_pct, short_pct)
+            except (TypeError, ValueError):
+                return ratio
+
+        def depth_value(row, field, digits=3, suffix=" BTC"):
+            value = row.get(field) if isinstance(row, dict) else None
+            return fmt_num(value, digits, suffix)
+
         values = {
             "price": fmt_price(analysis.get("price")),
             "change": fmt_num(change, 2, "%"),
-            "spot_delta": fmt_delta(flow.get("spot", {}).get("delta_5m_quote")),
-            "futures_delta": fmt_delta(flow.get("futures", {}).get("delta_5m_quote")),
-            "oi": fmt_num(oi.get("current"), 2, " BTC") + (
-                "  (" + fmt_num(oi.get("change_5m_pct"), 3, "%") + ")" if oi.get("change_5m_pct") is not None else ""
+            "mark_price": fmt_price(mark_price),
+            "index_price": fmt_price(index_price),
+            "basis": (
+                fmt_num(basis, 2, " USDT") + " (" + fmt_num(basis_pct, 4, "%") + ")"
+                if basis is not None else "—"
             ),
-            "funding": fmt_num((funding.get("rate") * 100.0) if funding.get("rate") is not None else None, 5, "%"),
-            "long_short": fmt_num(ls.get("longShortRatio"), 3, "x"),
-            "book": fmt_num(depth_avg, 3),
+            "spot_delta_1m": fmt_delta(spot_flow.get("delta_1m_quote")),
+            "spot_delta_5m": fmt_delta(spot_flow.get("delta_5m_quote")),
+            "spot_delta_15m": fmt_delta(spot_flow.get("delta_15m_quote")),
+            "futures_delta_1m": fmt_delta(futures_flow.get("delta_1m_quote")),
+            "futures_delta_5m": fmt_delta(futures_flow.get("delta_5m_quote")),
+            "futures_delta_15m": fmt_delta(futures_flow.get("delta_15m_quote")),
+            "taker_ratio": fmt_num(taker.get("buySellRatio"), 3, "x"),
+            "oi": fmt_num(oi.get("current"), 2, " BTC"),
+            "oi_5m": fmt_num(oi.get("change_5m_pct"), 3, "%"),
+            "oi_15m": fmt_num(oi.get("change_15m_pct"), 3, "%"),
+            "oi_1h": fmt_num(oi.get("change_1h_pct"), 3, "%"),
+            "funding": fmt_num(
+                funding.get("rate") * 100.0 if funding.get("rate") is not None else None,
+                5, "%"
+            ),
+            "global_long_short": ratio_display(global_ls),
+            "top_trader_account": ratio_display(top_account),
+            "top_trader_position": ratio_display(top_position),
+            "spot_best_bid": fmt_price(spot_depth.get("best_bid")),
+            "spot_best_ask": fmt_price(spot_depth.get("best_ask")),
+            "spot_bid_depth": depth_value(spot_depth, "bid_qty_0_5pct"),
+            "spot_ask_depth": depth_value(spot_depth, "ask_qty_0_5pct"),
+            "spot_imbalance": fmt_num(
+                spot_depth.get("imbalance") * 100.0
+                if spot_depth.get("imbalance") is not None else None, 2, "%"
+            ),
+            "spot_spread": fmt_num(spot_depth.get("spread_pct"), 4, "%"),
+            "futures_best_bid": fmt_price(futures_depth.get("best_bid")),
+            "futures_best_ask": fmt_price(futures_depth.get("best_ask")),
+            "futures_bid_depth": depth_value(futures_depth, "bid_qty_0_5pct"),
+            "futures_ask_depth": depth_value(futures_depth, "ask_qty_0_5pct"),
+            "futures_imbalance": fmt_num(
+                futures_depth.get("imbalance") * 100.0
+                if futures_depth.get("imbalance") is not None else None, 2, "%"
+            ),
+            "futures_spread": fmt_num(futures_depth.get("spread_pct"), 4, "%"),
         }
         for key, value in values.items():
             self._update_market_metric(key, value)

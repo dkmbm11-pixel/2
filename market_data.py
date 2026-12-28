@@ -191,7 +191,7 @@ class BinanceMarketData:
             "depth_spot": lambda: self._depth_summary(self._spot("/api/v3/depth", {"symbol": SYMBOL, "limit": 500})),
             "depth_futures": lambda: self._depth_summary(self._futures("/fapi/v1/depth", {"symbol": SYMBOL, "limit": 500})),
             "open_interest": lambda: self._futures("/fapi/v1/openInterest", {"symbol": SYMBOL}),
-            "open_interest_hist": lambda: self._futures("/futures/data/openInterestHist", {"symbol": SYMBOL, "period": "5m", "limit": 6}),
+            "open_interest_hist": lambda: self._futures("/futures/data/openInterestHist", {"symbol": SYMBOL, "period": "5m", "limit": 13}),
             "premium_index": lambda: self._futures("/fapi/v1/premiumIndex", {"symbol": SYMBOL}),
             "funding_history": lambda: self._futures("/fapi/v1/fundingRate", {"symbol": SYMBOL, "limit": 3}),
             "taker_ratio": lambda: self._futures("/futures/data/takerlongshortRatio", {"symbol": SYMBOL, "period": "5m", "limit": 3}),
@@ -241,6 +241,7 @@ class BinanceMarketData:
             last15 = summarize(bars[-15:])
             return {
                 "current": current,
+                "delta_1m_quote": current.get("delta_quote"),
                 "delta_5m_quote": last5["delta_quote"],
                 "delta_15m_quote": last15["delta_quote"],
                 "buy_5m_quote": last5["buy_quote"],
@@ -261,12 +262,18 @@ class BinanceMarketData:
         oi_hist = values.get("open_interest_hist", []) or []
         oi_now = values.get("open_interest") or {}
         oi_current = _number(oi_now.get("openInterest")) if isinstance(oi_now, dict) else None
-        oi_change_pct = None
-        if len(oi_hist) >= 2:
-            previous = _number(oi_hist[-2].get("sumOpenInterest"))
+        def oi_change_pct(samples_back):
+            if len(oi_hist) <= samples_back:
+                return None
+            previous = _number(oi_hist[-(samples_back + 1)].get("sumOpenInterest"))
             latest_hist = _number(oi_hist[-1].get("sumOpenInterest"))
-            if previous and latest_hist is not None:
-                oi_change_pct = (latest_hist / previous - 1.0) * 100.0
+            if previous is None or previous == 0 or latest_hist is None:
+                return None
+            return (latest_hist / previous - 1.0) * 100.0
+
+        oi_change_5m = oi_change_pct(1)
+        oi_change_15m = oi_change_pct(3)
+        oi_change_1h = oi_change_pct(12)
 
         premium = values.get("premium_index") or {}
         funding_rows = values.get("funding_history") or []
@@ -300,7 +307,9 @@ class BinanceMarketData:
             },
             "open_interest": {
                 "current": oi_current,
-                "change_5m_pct": oi_change_pct,
+                "change_5m_pct": oi_change_5m,
+                "change_15m_pct": oi_change_15m,
+                "change_1h_pct": oi_change_1h,
                 "history": oi_hist,
             },
             "funding": {

@@ -195,7 +195,10 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         if path == "/fapi/v1/openInterest":
             return {"openInterest": "100"}
         if path == "/futures/data/openInterestHist":
-            return [{"sumOpenInterest": "100"}, {"sumOpenInterest": "101"}]
+            return [
+                {"sumOpenInterest": str(100 + index), "timestamp": index * 300000}
+                for index in range(13)
+            ]
         if path == "/fapi/v1/premiumIndex":
             return {
                 "lastFundingRate": "0.0001",
@@ -218,7 +221,13 @@ class BinanceTopTraderApiTests(unittest.TestCase):
     def _fetch_with_mocked_apis(self, api_key=None):
         collector = BinanceMarketData(api_key=api_key)
         with (
-            patch.object(collector, "_candles", return_value=make_bars()),
+            patch.object(
+                collector, "_candles",
+                return_value=[
+                    {**bar, "quote_volume": 100.0, "taker_buy_quote": 60.0}
+                    for bar in make_bars()
+                ],
+            ),
             patch.object(collector, "_spot", side_effect=self._mock_spot),
             patch.object(collector, "_futures", side_effect=self._mock_futures) as futures_mock,
         ):
@@ -230,6 +239,28 @@ class BinanceTopTraderApiTests(unittest.TestCase):
             if call.args
         }
         return snapshot, paths, calls
+
+    def test_snapshot_exposes_panel_flow_oi_and_liquidity_metrics(self):
+        snapshot, paths, _ = self._fetch_with_mocked_apis()
+        self.assertEqual(snapshot["flow"]["spot"]["delta_1m_quote"], 20.0)
+        self.assertEqual(snapshot["flow"]["spot"]["delta_5m_quote"], 100.0)
+        self.assertEqual(snapshot["flow"]["spot"]["delta_15m_quote"], 300.0)
+        self.assertEqual(snapshot["flow"]["futures"]["delta_1m_quote"], 20.0)
+
+        oi = snapshot["open_interest"]
+        self.assertAlmostEqual(oi["change_5m_pct"], (112 / 111 - 1) * 100, places=6)
+        self.assertAlmostEqual(oi["change_15m_pct"], (112 / 109 - 1) * 100, places=6)
+        self.assertAlmostEqual(oi["change_1h_pct"], 12.0, places=6)
+        self.assertEqual(len(oi["history"]), 13)
+
+        self.assertEqual(snapshot["funding"]["mark_price"], 50000.0)
+        self.assertEqual(snapshot["funding"]["index_price"], 49990.0)
+        self.assertEqual(snapshot["taker_ratio"]["buySellRatio"], "1.0")
+        self.assertEqual(snapshot["depth"]["spot"]["best_bid"], 50000.0)
+        self.assertEqual(snapshot["depth"]["spot"]["best_ask"], 50001.0)
+        self.assertAlmostEqual(snapshot["depth"]["spot"]["imbalance"], 1 / 3, places=6)
+        self.assertAlmostEqual(snapshot["depth"]["spot"]["spread_pct"], (1 / 50000.5) * 100, places=8)
+        self.assertIn("/futures/data/openInterestHist", paths)
 
     def test_api_key_can_be_set_and_cleared_at_runtime(self):
         collector = BinanceMarketData()
@@ -283,6 +314,21 @@ class UpdaterTests(unittest.TestCase):
         ):
             self.assertIn(marker, readme)
 
+
+    def test_app_market_panel_contains_all_four_metric_groups(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        for marker in (
+            '"PRICE"', '"FLOW"', '"DERIVATIVES"',
+            '"LIQUIDITY · SPOT / FUTURES DEPTH ±0.5%"',
+            '"Spot Delta 1M"', '"Futures Delta 15M"', '"Taker Buy/Sell 5M"',
+            '"OI Change 1H"', '"Mark Price"', '"Index Price"', '"Futures Basis"',
+            '"Top Trader Account"', '"Top Trader Position"',
+            '"Spot Bid Depth"', '"Futures Ask Depth"',
+            '"Spot Imbalance"', '"Futures Spread"',
+        ):
+            self.assertIn(marker, app)
+        self.assertIn('columns=("metric_a", "value_a", "metric_b", "value_b")', app)
 
     def test_app_contains_masked_runtime_api_key_controls(self):
         root = Path(__file__).resolve().parent

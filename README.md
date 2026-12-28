@@ -17,6 +17,10 @@ Spot: closed klines (including taker-buy quote volume), 24-hour ticker and order
 
 USDⓈ-M Futures: closed klines (including taker-buy quote volume), order-book snapshot, current/history open interest, funding, mark/index price, taker buy/sell ratio and global long/short account ratio.
 
+The market panel is organized into Price, Flow, Derivatives and Liquidity. It shows Spot and Futures Delta at 1M/5M/15M (1M and 5M are upgraded to live trade-stream values while fresh), Taker Buy/Sell Ratio, Mark/Index/Basis, OI changes over 5M/15M/1H, Funding, Global and Top Trader ratios, plus separate Spot/Futures best bid/ask, ±0.5% depth quantities, imbalance and spread.
+
+OI 15M/1H changes are calculated from 5-minute Open Interest History samples (13 points requested for an approximately one-hour comparison).
+
 Optional Top Trader data: Account Ratio and Position Ratio, fetched only when `BINANCE_API_KEY` is configured because Binance requires the `X-MBX-APIKEY` header for these two endpoints.
 
 The engine evaluates closed candles across 1D/4H/1H/15M/5M/1M, Spot/Futures taker delta and CVD, OI, funding, positioning and Binance depth context. Entry requires a structural setup, 1M confirmation, flow confirmation, complete critical data, minimum score and acceptable risk/reward. Otherwise it displays WAIT.
