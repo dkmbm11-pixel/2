@@ -475,8 +475,7 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertFalse(snapshot["critical_ok"])
         self.assertTrue(any("taker_ratio: 2/13 samples" in item
                             for item in snapshot["missing_required"]))
-        self.assertIn("taker_ratio", snapshot["data_quality"]["missing"][0]
-                      if snapshot["data_quality"]["missing"] else "taker_ratio")
+        self.assertIn("taker_ratio: 2/13 samples", snapshot["data_quality"]["missing"])
 
     def test_api_key_can_be_set_and_cleared_at_runtime(self):
         collector = BinanceMarketData()
