@@ -7,13 +7,19 @@ import sys
 import threading
 import traceback
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 from datetime import datetime, timezone
 
-from credential_store import CredentialStoreError, load_api_key, save_api_key, delete_api_key
+from credential_store import (
+    CredentialStoreError, load_api_key, save_api_key, delete_api_key,
+    load_github_token, save_github_token, delete_github_token,
+)
 from market_data import BinanceMarketData
 from signal_engine import analyze_market
 from realtime_stream import BinanceRealtimeStream
+from github_report import (
+    GitHubReportError, build_diagnostic_report, upload_diagnostic_report,
+)
 
 
 APP_VERSION = "1.0.0"
@@ -118,6 +124,10 @@ class LiquidityHunterApp:
         controls.pack(fill="x", padx=14, pady=(0, 7))
         self.refresh_button = ttk.Button(controls, text="↻ Refresh", command=self._manual_refresh)
         self.refresh_button.pack(side="left")
+        self.upload_report_button = ttk.Button(
+            controls, text="↑ Up Report", command=self._upload_report, state="disabled"
+        )
+        self.upload_report_button.pack(side="left", padx=(8, 0))
         ttk.Checkbutton(controls, text="Tự quét 1 phút", variable=self.auto_scan,
                         command=self._toggle_auto_scan).pack(side="left", padx=12)
         tk.Label(controls, text="SIGNAL MODE · XÁC NHẬN THỦ CÔNG · KHÔNG GỬI LỆNH",
@@ -461,6 +471,87 @@ class LiquidityHunterApp:
     def _manual_refresh(self):
         self.request_scan("Refresh thủ công")
 
+    def _upload_report(self):
+        if self.scan_running:
+            messagebox.showinfo("Report", "Đợi lượt quét hiện tại hoàn tất rồi upload report.")
+            return
+        if not self.last_snapshot or not self.last_analysis:
+            messagebox.showwarning("Report", "Chưa có snapshot Binance để tạo report. Hãy Refresh trước.")
+            return
+        confirmed = messagebox.askyesno(
+            "Upload report lên GitHub",
+            "Báo cáo chẩn đoán sẽ được commit vào repo dkmbm11-pixel/2. "
+            "Repo có thể ở chế độ công khai. Report gồm trạng thái dữ liệu, lỗi API, "
+            "số mẫu nến, realtime và kết quả phân tích; không gồm API key hoặc token.\n\n"
+            "Bạn xác nhận upload report này?",
+        )
+        if not confirmed:
+            return
+
+        try:
+            token = load_github_token()
+        except CredentialStoreError as exc:
+            messagebox.showerror("GitHub credential", str(exc))
+            return
+        if not token:
+            token = simpledialog.askstring(
+                "GitHub upload token",
+                "Nhập GitHub Fine-grained Personal Access Token.\n"
+                "Chỉ cấp quyền Contents: Read and write cho repo dkmbm11-pixel/2.\n"
+                "Không nhập Binance API Key ở đây.",
+                show="*",
+                parent=self.root,
+            )
+            if not token:
+                return
+            token = token.strip()
+            try:
+                save_github_token(token)
+            except CredentialStoreError as exc:
+                messagebox.showerror("Không thể lưu GitHub token", str(exc))
+                return
+
+        secrets = [self.market_data.api_key, token]
+        report = build_diagnostic_report(
+            self.last_snapshot, self.last_analysis, APP_VERSION, secrets=secrets
+        )
+        self.upload_report_button.configure(state="disabled", text="↑ Uploading...")
+        worker = threading.Thread(
+            target=self._upload_report_worker,
+            args=(report, token),
+            daemon=True,
+        )
+        worker.start()
+
+    def _upload_report_worker(self, report, token):
+        result = None
+        error = None
+        try:
+            result = upload_diagnostic_report(report, token)
+        except GitHubReportError as exc:
+            error = str(exc)
+            if exc.status_code == 401:
+                try:
+                    delete_github_token()
+                except CredentialStoreError:
+                    pass
+        except Exception as exc:
+            error = "%s: %s" % (type(exc).__name__, exc)
+        self.root.after(0, self._upload_report_finished, result, error)
+
+    def _upload_report_finished(self, result, error):
+        self.upload_report_button.configure(state="normal", text="↑ Up Report")
+        if error:
+            messagebox.showerror("GitHub report upload failed", error)
+            return
+        if result:
+            messagebox.showinfo(
+                "Report uploaded",
+                "Đã upload report lên GitHub.\n\nFile: %s\nSize: %s bytes\n\n%s" % (
+                    result.get("path"), result.get("size_bytes"), result.get("url")
+                ),
+            )
+
     def request_scan(self, source):
         if self.scan_running:
             self.refresh_queued = True
@@ -502,6 +593,7 @@ class LiquidityHunterApp:
             analysis = analyze_market(snapshot)
             self.last_snapshot = snapshot
             self.last_analysis = analysis
+            self.upload_report_button.configure(state="normal")
             if snapshot.get("api_key_configured"):
                 trader_count = sum(bool(snapshot.get(key)) for key in (
                     "top_trader_account", "top_trader_position"
