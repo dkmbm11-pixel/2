@@ -381,8 +381,16 @@ class LiquidityHunterApp:
                 and markets.get(name, {}).get("book_fresh")
                 for name in ("spot", "futures")
             )
+            full_depth_band = all(
+                markets.get(name, {}).get("depth_coverage")
+                for name in ("spot", "futures")
+            )
             if live_trade and live_depth:
-                self.realtime_label.configure(text="TRADE DELTA + DEPTH: LIVE", fg="#4ade80")
+                suffix = "BAND FULL" if full_depth_band else "BAND PARTIAL"
+                self.realtime_label.configure(
+                    text="TRADE DELTA + DEPTH LIVE · " + suffix,
+                    fg="#4ade80" if full_depth_band else "#fbbf24",
+                )
             elif live_trade:
                 self.realtime_label.configure(text="TRADE DELTA: LIVE · DEPTH: SYNCING", fg="#fbbf24")
             else:
