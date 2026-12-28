@@ -319,25 +319,43 @@ _WALL_EVENTS_CLICK_SCRIPT = r"""(()=> {
     const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   };
-  let candidates = [...document.querySelectorAll('button,[role="tab"],[role="button"],[aria-controls]')]
+  const activeHint = el => {
+    let node = el;
+    for (let i = 0; node && i < 5; i++, node = node.parentElement) {
+      const cls = typeof node.className === 'string' ? node.className : '';
+      if (node.getAttribute('aria-selected') === 'true' ||
+          node.getAttribute('data-state') === 'active' ||
+          node.getAttribute('aria-pressed') === 'true' ||
+          node.getAttribute('aria-current') === 'page' ||
+          /\b(active|selected|checked|tab-active)\b/i.test(cls)) return true;
+    }
+    return false;
+  };
+  const matches = [...document.querySelectorAll('body *')]
     .filter(el => visible(el) && norm(el.innerText || el.textContent) === 'wall events');
-  if (!candidates.length) {
-    candidates = [...document.querySelectorAll('span,div')]
-      .filter(el => visible(el) && norm(el.innerText || el.textContent) === 'wall events')
-      .map(el => el.closest('[role="tab"],button,[role="button"],[aria-controls]') || el);
-  }
+  const candidates = matches.map(el => {
+    let node = el;
+    for (let i = 0; node && i < 5; i++, node = node.parentElement) {
+      const cls = typeof node.className === 'string' ? node.className : '';
+      if (node.matches('button,[role="tab"],[role="button"],a,[aria-controls]') || /tab/i.test(cls)) return node;
+    }
+    return el;
+  }).filter((el, index, all) => all.indexOf(el) === index);
   const target = candidates.sort((a,b) => {
-    const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect();
-    return (ar.width*ar.height)-(br.width*br.height);
+    const semantic = el => el.matches('button,[role="tab"],[role="button"],a,[aria-controls]') ? 0 : 1;
+    return semantic(a) - semantic(b) ||
+      (a.getBoundingClientRect().width * a.getBoundingClientRect().height) -
+      (b.getBoundingClientRect().width * b.getBoundingClientRect().height);
   })[0];
-  if (!target) return {tab_found:false,tab_selected:false,clicked:false};
-  const selected = target.getAttribute('aria-selected') === 'true' ||
-    target.getAttribute('data-state') === 'active' ||
-    target.getAttribute('aria-pressed') === 'true' ||
-    target.getAttribute('aria-current') === 'page' ||
-    /\b(active|selected|checked)\b/i.test(String(target.className || ''));
+  if (!target) return {tab_found:false, clicked:false, selected_hint:false, target:""};
+  const selected = activeHint(target);
   if (!selected) target.click();
-  return {tab_found:true,clicked:!selected};
+  return {
+    tab_found:true,
+    clicked:!selected,
+    selected_hint:selected,
+    target:String(target.tagName || '') + "." + String(target.className || '').slice(0,100)
+  };
 })()""";
 
 
@@ -349,44 +367,80 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   };
   const status = /\b(placed|filled|pulled)\b/i;
-  const selectors = 'tr,[role="row"],[class*="row"]';
-  const nodes = [...document.querySelectorAll(selectors)].filter(el => {
+  const timeLike = /(?:\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b)/;
+  const rowSelectors = 'tr,[role="row"],[data-row-key],[class*="row"],[class*="item"],li';
+  const candidates = [...document.querySelectorAll(rowSelectors)];
+  const add = node => { if (node && !candidates.includes(node)) candidates.push(node); };
+  // Some React/virtualized tables do not expose a semantic row class.
+  const statusLeaves = [...document.querySelectorAll('body *')].filter(el => {
     if (!visible(el)) return false;
     const text = String(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
-    if (!text || text.length > 500 || !status.test(text)) return false;
-    return ![...el.querySelectorAll(selectors)].some(child => {
-      const t=String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim();
-      return t && t.length < text.length && status.test(t);
-    });
+    if (!text || text.length > 220 || !status.test(text)) return false;
+    return ![...el.children].some(child => status.test(String(child.innerText || child.textContent || '')));
   });
+  for (const leaf of statusLeaves) {
+    let node = leaf;
+    for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
+      const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
+      if (!text || text.length > 500) break;
+      const cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')];
+      const cls = typeof node.className === 'string' ? node.className : '';
+      const rowLike = node.tagName === 'TR' || node.getAttribute('role') === 'row' ||
+        /row|item/i.test(cls) || cells.length >= 2 ||
+        (timeLike.test(text) && /\b(bid|ask)\b/i.test(text) && text.length > 20);
+      if (rowLike && status.test(text)) { add(node); break; }
+    }
+  }
+
   const rows = [];
   const seen = new Set();
-  for (const node of nodes) {
+  for (const node of candidates) {
+    if (!visible(node)) continue;
     const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
-    if (!text || seen.has(text)) continue;
+    if (!text || text.length > 500 || !status.test(text)) continue;
+    // Keep the most specific row candidate, not its containing table/panel.
+    if ([...node.querySelectorAll(rowSelectors)].some(child => {
+      const childText = String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim();
+      return childText && childText.length < text.length && status.test(childText);
+    })) continue;
+    if (seen.has(text)) continue;
     seen.add(text);
-    let cells = [...node.children].map(child =>
-      String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim()
-    ).filter(Boolean);
+    let cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')]
+      .map(cell => String(cell.innerText || cell.textContent || '').replace(/\s+/g,' ').trim())
+      .filter(Boolean);
     if (cells.length < 2) {
-      cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')]
-        .map(cell => String(cell.innerText || cell.textContent || '').replace(/\s+/g,' ').trim())
-        .filter(Boolean);
+      cells = [...node.children].map(child =>
+        String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim()
+      ).filter(Boolean);
     }
+    if (cells.length < 2) cells = text.split(/\s{2,}|\n/).map(x => x.trim()).filter(Boolean);
     rows.push({text, cells:cells.slice(0,12)});
   }
-  const tabs = [...document.querySelectorAll('button,[role="tab"],[role="button"],[aria-controls]')]
-    .filter(el => visible(el) && String(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim().toLowerCase() === 'wall events');
-  const active = tabs.some(el =>
-    el.getAttribute('aria-selected') === 'true' ||
-    el.getAttribute('data-state') === 'active' ||
-    el.getAttribute('aria-pressed') === 'true' ||
-    el.getAttribute('aria-current') === 'page' ||
-    /\b(active|selected|checked)\b/i.test(String(el.className || ''))
-  );
-  return {tab_selected:active,rows:active ? rows.slice(-50) : []};
-})()""";
 
+  const tabMatches = [...document.querySelectorAll('body *')]
+    .filter(el => visible(el) && String(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim().toLowerCase() === 'wall events');
+  const active = tabMatches.some(el => {
+    let node = el;
+    for (let i=0; node && i<5; i++, node=node.parentElement) {
+      const cls = typeof node.className === 'string' ? node.className : '';
+      if (node.getAttribute('aria-selected') === 'true' ||
+          node.getAttribute('data-state') === 'active' ||
+          node.getAttribute('aria-pressed') === 'true' ||
+          node.getAttribute('aria-current') === 'page' ||
+          /\b(active|selected|checked|tab-active)\b/i.test(cls)) return true;
+    }
+    return false;
+  });
+  return {
+    tab_selected:active,
+    row_candidate_count:rows.length,
+    rows:rows.slice(-50),
+    body_has_wall_events:normBodyHasWallEvents()
+  };
+  function normBodyHasWallEvents() {
+    return String(document.body ? document.body.innerText : '').toLowerCase().includes('wall events');
+  }
+})()""";
 
 
 
@@ -561,7 +615,7 @@ class CoinGlassBrowserFeed:
 
 
     def wall_events_snapshot(self):
-        """Select the visible CoinGlass Wall events tab and read explicit event rows."""
+        """Select the visible CoinGlass Wall events tab and read its rendered rows."""
         with self._lock:
             now_ms = int(time.time() * 1000)
             try:
@@ -573,34 +627,54 @@ class CoinGlassBrowserFeed:
                 click_value = click_result.get("result", {}).get("value", {})
                 if not isinstance(click_value, dict) or not click_value.get("tab_found"):
                     return parse_visible_wall_events({
-                        "tab_found": False,
-                        "tab_selected": False,
-                        "rows": [],
-                        "error": "Không tìm thấy tab Wall events trong nội dung đang hiển thị.",
+                        "tab_found": False, "tab_selected": False, "rows": [],
+                        "error": "Không tìm thấy control Wall events trong DOM hiện tại.",
                     })
-                time.sleep(0.45)
-                read_result = self._cdp.command("Runtime.evaluate", {
-                    "expression": _WALL_EVENTS_READ_SCRIPT,
-                    "returnByValue": True,
-                }, timeout=10)
-                read_value = read_result.get("result", {}).get("value", {})
-                payload = dict(read_value) if isinstance(read_value, dict) else {"rows": []}
-                payload["tab_found"] = True
-                payload["tab_selected"] = bool(read_value.get("tab_selected"))
+
+                read_value = {}
+                # CoinGlass renders the table asynchronously after tab selection.
+                for attempt in range(8):
+                    read_result = self._cdp.command("Runtime.evaluate", {
+                        "expression": _WALL_EVENTS_READ_SCRIPT,
+                        "returnByValue": True,
+                    }, timeout=10)
+                    value = read_result.get("result", {}).get("value", {})
+                    read_value = value if isinstance(value, dict) else {}
+                    if read_value.get("rows") or read_value.get("tab_selected"):
+                        break
+                    time.sleep(0.35)
+
+                rows = read_value.get("rows", [])
+                # A click plus rows rendered in the same panel is sufficient confirmation
+                # when the site does not expose aria-selected or an active CSS class.
+                selected = bool(read_value.get("tab_selected") or
+                                click_value.get("selected_hint") or
+                                (click_value.get("clicked") and rows))
+                payload = {
+                    "tab_found": True,
+                    "tab_selected": selected,
+                    "rows": rows if selected else [],
+                    "error": None if selected else
+                        "Đã thấy tab nhưng chưa xác minh được trạng thái chọn; không lấy dữ liệu từ tab khác.",
+                    "debug": {
+                        "clicked": bool(click_value.get("clicked")),
+                        "target": click_value.get("target", ""),
+                        "row_candidate_count": read_value.get("row_candidate_count", 0),
+                        "body_has_wall_events": read_value.get("body_has_wall_events", False),
+                    },
+                }
                 parsed = parse_visible_wall_events(payload)
                 parsed["as_of_ms"] = now_ms
+                parsed["debug"] = payload["debug"]
+                if selected and not rows:
+                    parsed["error"] = "Tab Wall events đã chọn nhưng DOM không trả về dòng Placed/Filled/Pulled."
                 return parsed
             except Exception as exc:
                 return {
-                    "available": False,
-                    "tab_found": False,
-                    "tab_selected": False,
-                    "events": [],
-                    "source": "CoinGlass visible Wall events tab",
-                    "as_of_ms": now_ms,
-                    "error": str(exc),
+                    "available": False, "tab_found": False, "tab_selected": False,
+                    "events": [], "source": "CoinGlass visible Wall events tab",
+                    "as_of_ms": now_ms, "error": str(exc),
                 }
-
     def close_connection(self):
         with self._lock:
             if self._cdp is not None:

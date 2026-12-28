@@ -561,11 +561,13 @@ class LiquidityHunterApp:
         if not isinstance(events, list):
             events = []
         if not payload.get("tab_found"):
-            status = "KHÔNG ĐỌC ĐƯỢC TAB WALL EVENTS"
+            status = "KHÔNG TÌM THẤY CONTROL WALL EVENTS"
+        elif not payload.get("tab_selected"):
+            status = "TÌM THẤY TAB · CHƯA XÁC MINH ĐÃ CHỌN"
         elif not events:
-            status = "TAB ĐÃ MỞ · CHƯA CÓ DÒNG PLACED / FILLED / PULLED HIỂN THỊ"
+            status = "ĐÃ CHỌN TAB · DOM CHƯA TRẢ VỀ DÒNG EVENT"
         else:
-            status = "TAB OK · %d DÒNG EVENT HIỂN THỊ · RAM ONLY" % len(events)
+            status = "COINGLASS LIVE · %d EVENT HIỂN THỊ · RAM ONLY" % len(events)
         if payload.get("error"):
             status += " · " + str(payload.get("error"))[:100]
         self.cg_wall_status_var.set(status)
@@ -584,7 +586,7 @@ class LiquidityHunterApp:
         if not events:
             self.cg_wall_tree.insert("", "end", values=(
                 "—", "NO VISIBLE ROWS",
-                "Không suy diễn rằng không có wall event; tab có thể chưa tải hoặc chưa có dòng trong vùng hiển thị."
+                str(payload.get("error") or "Không suy diễn rằng không có wall event; tab có thể chưa tải hoặc chưa có dòng trong vùng hiển thị.")
             ), tags=("placed",))
 
     def _write_data_text(self, value):
