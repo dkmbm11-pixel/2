@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Windows DPAPI-backed local storage for the Binance API key."""
+"""Windows DPAPI-backed local storage for Binance and GitHub credentials."""
 from __future__ import annotations
 
 import ctypes
@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 class CredentialStoreError(RuntimeError):
-    """Raised when the local encrypted credential cannot be read or written."""
+    """Raised when a local encrypted credential cannot be read or written."""
 
 
 class _DATA_BLOB(ctypes.Structure):
@@ -20,12 +20,21 @@ class _DATA_BLOB(ctypes.Structure):
     ]
 
 
-def credential_file_path() -> Path:
-    """Return a per-Windows-user location outside the application/repository folder."""
+def _credential_path(filename: str) -> Path:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         raise CredentialStoreError("Windows LOCALAPPDATA is not available.")
-    return Path(local_app_data) / "BTC_Liquidity_Hunter" / "binance_api_key.dpapi"
+    return Path(local_app_data) / "BTC_Liquidity_Hunter" / filename
+
+
+def credential_file_path() -> Path:
+    """Return the encrypted Binance API key path."""
+    return _credential_path("binance_api_key.dpapi")
+
+
+def github_token_file_path() -> Path:
+    """Return the encrypted GitHub upload token path."""
+    return _credential_path("github_upload_token.dpapi")
 
 
 def _make_blob(data: bytes):
@@ -37,7 +46,7 @@ def _make_blob(data: bytes):
     return blob, buffer
 
 
-def _protect(data: bytes) -> bytes:
+def _protect(data: bytes, description="BTC Liquidity Hunter credential") -> bytes:
     """Encrypt bytes for the current Windows user with CryptProtectData."""
     if os.name != "nt":
         raise CredentialStoreError("DPAPI credential encryption is available on Windows only.")
@@ -56,7 +65,7 @@ def _protect(data: bytes) -> bytes:
 
     if not protect(
         ctypes.byref(input_blob),
-        "BTC Liquidity Hunter Binance API key",
+        description,
         None, None, None, 0x1,
         ctypes.byref(output_blob),
     ):
@@ -100,25 +109,23 @@ def _unprotect(data: bytes) -> bytes:
             kernel32.LocalFree(ctypes.cast(output_blob.pbData, ctypes.c_void_p))
 
 
-def save_api_key(api_key: str) -> Path:
-    """Encrypt and atomically save an API key outside the repository."""
-    key = (api_key or "").strip()
-    if not key:
-        raise CredentialStoreError("The Binance API key is empty.")
+def _save_encrypted(value: str, path: Path, description: str, label: str) -> Path:
+    secret = (value or "").strip()
+    if not secret:
+        raise CredentialStoreError("%s is empty." % label)
 
-    encrypted = _protect(key.encode("utf-8"))
-    path = credential_file_path()
+    encrypted = _protect(secret.encode("utf-8"), description)
     temp_name = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(prefix=".binance-key-", suffix=".tmp", dir=str(path.parent))
+        fd, temp_name = tempfile.mkstemp(prefix=".credential-", suffix=".tmp", dir=str(path.parent))
         with os.fdopen(fd, "wb") as handle:
             handle.write(encrypted)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, path)
     except OSError as exc:
-        raise CredentialStoreError("Could not save the encrypted Binance API key: %s" % exc) from exc
+        raise CredentialStoreError("Could not save encrypted %s: %s" % (label, exc)) from exc
     finally:
         if temp_name:
             try:
@@ -129,26 +136,58 @@ def save_api_key(api_key: str) -> Path:
     return path
 
 
-def load_api_key() -> str:
-    """Load and decrypt the saved key; return an empty string when none exists."""
-    path = credential_file_path()
+def _load_encrypted(path: Path, label: str) -> str:
     if not path.exists():
         return ""
     try:
         encrypted = path.read_bytes()
         if not encrypted:
-            raise CredentialStoreError("The saved Binance API key file is empty.")
+            raise CredentialStoreError("Saved %s file is empty." % label)
         return _unprotect(encrypted).decode("utf-8").strip()
     except CredentialStoreError:
         raise
     except (OSError, UnicodeError, ValueError) as exc:
-        raise CredentialStoreError("Could not read the saved Binance API key: %s" % exc) from exc
+        raise CredentialStoreError("Could not read saved %s: %s" % (label, exc)) from exc
 
 
-def delete_api_key() -> None:
-    """Delete the saved encrypted key file, if present."""
-    path = credential_file_path()
+def _delete_encrypted(path: Path, label: str) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
-        raise CredentialStoreError("Could not delete the saved Binance API key: %s" % exc) from exc
+        raise CredentialStoreError("Could not delete saved %s: %s" % (label, exc)) from exc
+
+
+def save_api_key(api_key: str) -> Path:
+    """Encrypt and save the Binance API key outside the repository."""
+    return _save_encrypted(
+        api_key, credential_file_path(),
+        "BTC Liquidity Hunter Binance API key", "Binance API key",
+    )
+
+
+def load_api_key() -> str:
+    """Load the Binance API key; return empty string when none exists."""
+    return _load_encrypted(credential_file_path(), "Binance API key")
+
+
+def delete_api_key() -> None:
+    """Delete the encrypted Binance API key file."""
+    _delete_encrypted(credential_file_path(), "Binance API key")
+
+
+def save_github_token(token: str) -> Path:
+    """Encrypt and save the GitHub token used only for report uploads."""
+    return _save_encrypted(
+        token, github_token_file_path(),
+        "BTC Liquidity Hunter GitHub report upload token", "GitHub upload token",
+    )
+
+
+def load_github_token() -> str:
+    """Load the GitHub report upload token; return empty string when absent."""
+    return _load_encrypted(github_token_file_path(), "GitHub upload token")
+
+
+def delete_github_token() -> None:
+    """Delete the encrypted GitHub report upload token file."""
+    _delete_encrypted(github_token_file_path(), "GitHub upload token")
