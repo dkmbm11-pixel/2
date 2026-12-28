@@ -76,8 +76,9 @@ $98.2M
 Imbalance · ±1%
 -11.4%"""
         result = parse_visible_summary(body)
-        self.assertFalse(result["available"])
+        self.assertTrue(result["available"])  # Last price may still be valid.
         self.assertIsNone(result["bid_depth"])
+        self.assertIsNone(result["ask_depth"])
         self.assertIsNone(result["imbalance_pct"])
 
     def test_coinglass_loading_page_does_not_invent_values(self):

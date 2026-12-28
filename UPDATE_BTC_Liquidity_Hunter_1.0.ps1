@@ -10,7 +10,7 @@ $files=@(
   @{Name='Wall event monitor';File='wall_events.py';Markers=@('class WallEventMonitor','def _process_side','WALL_DISAPPEARED')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
   @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from coinglass_browser import CoinGlassBrowserFeed','from wall_events import WallEventMonitor','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
-  @{Name='Offline self-test';File='self_test.py';Markers=@('class EngineTests','test_incomplete_snapshot_never_emits_entry','test_coinglass_visible_summary_extracts_metrics','test_wall_monitor_detects_snapshot_changes_without_claiming_fill_or_pull')},
+  @{Name='Offline self-test';File='self_test.py';Markers=@('class EngineTests','test_incomplete_snapshot_never_emits_entry','test_coinglass_visible_summary_extracts_metrics','test_wall_monitor_detects_snapshot_changes_without_claiming_fill_or_pull','test_wall_monitor_does_not_emit_disappearance_when_depth_is_missing')},
   @{Name='README';File='README.md';Markers=@('LiquidityHeatmap/BTC','Binance Wall Events are derived from consecutive top-500-level Spot/Futures REST depth snapshots')},
   @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','coinglass_browser','LiquidityHeatmap/BTC')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
