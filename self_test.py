@@ -29,7 +29,7 @@ class CredentialStoreTests(unittest.TestCase):
             path = Path(temp_dir) / "binance_api_key.dpapi"
             with (
                 patch.object(credential_store, "credential_file_path", return_value=path),
-                patch.object(credential_store, "_protect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
+                patch.object(credential_store, "_protect", side_effect=lambda value, description=None: bytes(byte ^ 0xA5 for byte in value)),
                 patch.object(credential_store, "_unprotect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
             ):
                 credential_store.save_api_key("test-secret-api-key")
@@ -42,7 +42,7 @@ class CredentialStoreTests(unittest.TestCase):
             path = Path(temp_dir) / "binance_api_key.dpapi"
             with (
                 patch.object(credential_store, "credential_file_path", return_value=path),
-                patch.object(credential_store, "_protect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
+                patch.object(credential_store, "_protect", side_effect=lambda value, description=None: bytes(byte ^ 0xA5 for byte in value)),
                 patch.object(credential_store, "_unprotect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
             ):
                 credential_store.save_api_key("test-secret-api-key")
