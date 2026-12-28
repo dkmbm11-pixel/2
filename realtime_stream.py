@@ -480,7 +480,7 @@ class BinanceRealtimeStream:
                     "depth_update_id": state["depth_update_id"],
                     "depth_coverage": bool(depth and depth.get("levels_covered_0_5pct")),
                     "depth_ready": bool(state["connected_depth"] and depth_fresh and state["depth_synced"]
-                                        and depth and depth.get("levels_covered_0_5pct")),
+                                        and depth),
                     "price": state["price"],
                     "best_bid": state["best_bid"], "best_ask": state["best_ask"],
                     "bid_qty": state["bid_qty"], "ask_qty": state["ask_qty"],
