@@ -398,6 +398,8 @@ class LiquidityHunterApp:
         short_result = analysis.get("short", {})
         rows = [
             ("Tổng điểm", str(long_result.get("score", 0)), str(short_result.get("score", 0))),
+            ("Wall Events", "%+d" % long_result.get("components", {}).get("CoinGlass Wall Events", 0),
+             "%+d" % short_result.get("components", {}).get("CoinGlass Wall Events", 0)),
             ("Setup", long_result.get("setup", "—"), short_result.get("setup", "—")),
             ("1M confirm", "Có" if any("1M đã phá" in s for s in long_result.get("reasons", [])) else "Không",
              "Có" if any("1M đã phá" in s for s in short_result.get("reasons", [])) else "Không"),

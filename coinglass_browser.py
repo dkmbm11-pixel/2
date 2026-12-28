@@ -333,9 +333,11 @@ _WALL_EVENTS_CLICK_SCRIPT = r"""(()=> {
   if (!target) return {tab_found:false,tab_selected:false,clicked:false};
   const selected = target.getAttribute('aria-selected') === 'true' ||
     target.getAttribute('data-state') === 'active' ||
-    target.getAttribute('aria-pressed') === 'true';
+    target.getAttribute('aria-pressed') === 'true' ||
+    target.getAttribute('aria-current') === 'page' ||
+    /\b(active|selected|checked)\b/i.test(String(target.className || ''));
   if (!selected) target.click();
-  return {tab_found:true,tab_selected:true,clicked:!selected};
+  return {tab_found:true,clicked:!selected};
 })()""";
 
 
@@ -373,7 +375,16 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
     }
     rows.push({text, cells:cells.slice(0,12)});
   }
-  return {rows:rows.slice(-50)};
+  const tabs = [...document.querySelectorAll('button,[role="tab"],[role="button"],[aria-controls]')]
+    .filter(el => visible(el) && String(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim().toLowerCase() === 'wall events');
+  const active = tabs.some(el =>
+    el.getAttribute('aria-selected') === 'true' ||
+    el.getAttribute('data-state') === 'active' ||
+    el.getAttribute('aria-pressed') === 'true' ||
+    el.getAttribute('aria-current') === 'page' ||
+    /\b(active|selected|checked)\b/i.test(String(el.className || ''))
+  );
+  return {tab_selected:active,rows:active ? rows.slice(-50) : []};
 })()""";
 
 
@@ -567,7 +578,7 @@ class CoinGlassBrowserFeed:
                         "rows": [],
                         "error": "Không tìm thấy tab Wall events trong nội dung đang hiển thị.",
                     })
-                time.sleep(0.25)
+                time.sleep(0.45)
                 read_result = self._cdp.command("Runtime.evaluate", {
                     "expression": _WALL_EVENTS_READ_SCRIPT,
                     "returnByValue": True,
@@ -575,7 +586,7 @@ class CoinGlassBrowserFeed:
                 read_value = read_result.get("result", {}).get("value", {})
                 payload = dict(read_value) if isinstance(read_value, dict) else {"rows": []}
                 payload["tab_found"] = True
-                payload["tab_selected"] = bool(click_value.get("tab_selected"))
+                payload["tab_selected"] = bool(read_value.get("tab_selected"))
                 parsed = parse_visible_wall_events(payload)
                 parsed["as_of_ms"] = now_ms
                 return parsed
