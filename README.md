@@ -4,8 +4,8 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 
 ## Scope
 - The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
-- CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools.
-- The app selects the official CoinGlass **Wall events** tab and reads only visible rows explicitly marked Placed, Filled or Pulled. This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots. If the CoinGlass tab or rows are unavailable, the app reports that state rather than inventing events.
+- CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools and shown in a dedicated compact table in the desktop UI.
+- The compact desktop layout separates the CoinGlass order-book metrics table from the official Wall Events table. The app selects the official CoinGlass **Wall events** tab and reads only visible rows explicitly marked Placed, Filled or Pulled. This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots. If the CoinGlass tab or rows are unavailable, the app reports that state rather than inventing events.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
 - Binance market metrics, CoinGlass page metrics, visible CoinGlass Wall Events and short rolling Spot/Futures flow buffers stay in RAM only. Binance order-book depth is used only for ordinary depth metrics, never to create Wall Events. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
 - Binance Spot and USD-M Futures public WebSocket streams continuously update trade price, aggressor delta and best bid/ask; rolling data stays in RAM.

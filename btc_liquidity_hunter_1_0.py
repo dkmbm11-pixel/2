@@ -54,8 +54,8 @@ class LiquidityHunterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("BTC Liquidity Hunter 1.0")
-        self.root.geometry("1280x960")
-        self.root.minsize(1080, 800)
+        self.root.geometry("1220x850")
+        self.root.minsize(980, 680)
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
         self.coinglass = CoinGlassBrowserFeed()
@@ -82,137 +82,226 @@ class LiquidityHunterApp:
         except tk.TclError:
             pass
         style.configure("Treeview", background="#172231", foreground="#e8eef7",
-                        fieldbackground="#172231", rowheight=27, borderwidth=0)
-        style.configure("Treeview.Heading", background="#243448", foreground="#dce6f2",
-                        font=("Segoe UI", 9, "bold"))
-        style.map("Treeview", background=[("selected", "#304d70")])
-        style.configure("TButton", font=("Segoe UI", 10, "bold"), padding=(12, 8))
-        style.configure("TCheckbutton", background="#101722", foreground="#cbd5e1",
+                        fieldbackground="#172231", rowheight=23, borderwidth=0,
                         font=("Segoe UI", 9))
+        style.configure("Treeview.Heading", background="#243448", foreground="#dce6f2",
+                        font=("Segoe UI", 8, "bold"))
+        style.map("Treeview", background=[("selected", "#304d70")])
+        style.configure("TButton", font=("Segoe UI", 9, "bold"), padding=(9, 5))
+        style.configure("TCheckbutton", background="#101722", foreground="#cbd5e1",
+                        font=("Segoe UI", 8))
 
         header = tk.Frame(self.root, bg="#101722")
-        header.pack(fill="x", padx=20, pady=(18, 10))
+        header.pack(fill="x", padx=14, pady=(10, 5))
         tk.Label(header, text="BTC LIQUIDITY HUNTER", bg="#101722", fg="#f1f5f9",
-                 font=("Segoe UI", 20, "bold")).pack(side="left")
-        tk.Label(header, text="1.0  |  BINANCE + COINGLASS BTC ORDERBOOK",
-                 bg="#101722", fg="#8fa4bb", font=("Segoe UI", 9, "bold")).pack(side="left", padx=15, pady=(9, 0))
+                 font=("Segoe UI", 16, "bold")).pack(side="left")
+        tk.Label(header, text="1.0  ·  BINANCE + COINGLASS",
+                 bg="#101722", fg="#8fa4bb", font=("Segoe UI", 8, "bold")).pack(side="left", padx=12, pady=(5, 0))
         self.status_label = tk.Label(header, text="ĐANG KẾT NỐI", bg="#243448", fg="#dce6f2",
-                                     font=("Segoe UI", 9, "bold"), padx=12, pady=7)
+                                     font=("Segoe UI", 8, "bold"), padx=9, pady=5)
         self.status_label.pack(side="right")
-        self.realtime_label = tk.Label(header, text="REALTIME STREAM: CONNECTING",
+        self.realtime_label = tk.Label(header, text="STREAM: CONNECTING",
                                        bg="#101722", fg="#fbbf24",
                                        font=("Segoe UI", 8, "bold"))
-        self.realtime_label.pack(side="right", padx=10)
+        self.realtime_label.pack(side="right", padx=9)
 
         controls = tk.Frame(self.root, bg="#101722")
-        controls.pack(fill="x", padx=20, pady=(0, 12))
-        self.refresh_button = ttk.Button(controls, text="↻  Refresh ngay", command=self._manual_refresh)
+        controls.pack(fill="x", padx=14, pady=(0, 7))
+        self.refresh_button = ttk.Button(controls, text="↻ Refresh", command=self._manual_refresh)
         self.refresh_button.pack(side="left")
-        ttk.Button(controls, text="Mở CoinGlass", command=self._open_coinglass).pack(side="left", padx=(8, 0))
-        ttk.Checkbutton(controls, text="Tự động quét mỗi 1 phút", variable=self.auto_scan, command=self._toggle_auto_scan).pack(side="left", padx=18)
-        self.auto_trade_button = ttk.Button(controls, text="Auto Trade: DISABLED", state="disabled")
-        self.auto_trade_button.pack(side="right")
-        tk.Label(controls, text="Signal Mode · Xác nhận thủ công · Không gửi lệnh",
-                 bg="#101722", fg="#90a3b8", font=("Segoe UI", 9)).pack(side="right", padx=15)
+        ttk.Button(controls, text="Mở CoinGlass", command=self._open_coinglass).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(controls, text="Tự quét 1 phút", variable=self.auto_scan,
+                        command=self._toggle_auto_scan).pack(side="left", padx=12)
+        tk.Label(controls, text="SIGNAL MODE · XÁC NHẬN THỦ CÔNG · KHÔNG GỬI LỆNH",
+                 bg="#101722", fg="#90a3b8", font=("Segoe UI", 8)).pack(side="right")
+        self.auto_trade_button = ttk.Button(controls, text="Auto Trade OFF", state="disabled")
+        self.auto_trade_button.pack(side="right", padx=(0, 10))
 
         self.signal_card = tk.Frame(self.root, bg="#172231", highlightbackground="#314357",
                                     highlightthickness=1)
-        self.signal_card.pack(fill="x", padx=20, pady=(0, 12))
+        self.signal_card.pack(fill="x", padx=14, pady=(0, 8))
         top = tk.Frame(self.signal_card, bg="#172231")
-        top.pack(fill="x", padx=18, pady=(14, 7))
+        top.pack(fill="x", padx=12, pady=(7, 3))
         self.decision_label = tk.Label(top, text="WAIT", bg="#172231", fg="#facc15",
-                                       font=("Segoe UI", 22, "bold"))
+                                       font=("Segoe UI", 18, "bold"))
         self.decision_label.pack(side="left")
-        self.score_label = tk.Label(top, text="SCORE —", bg="#172231", fg="#b8c7d8",
-                                    font=("Segoe UI", 11, "bold"))
+        self.score_label = tk.Label(top, text="BEST SCORE —/100", bg="#172231", fg="#b8c7d8",
+                                    font=("Segoe UI", 9, "bold"))
         self.score_label.pack(side="right")
         self.signal_details = tk.Label(self.signal_card, text="Chưa có dữ liệu phân tích.",
                                        bg="#172231", fg="#d5dfeb", justify="left",
-                                       anchor="w", font=("Segoe UI", 10))
-        self.signal_details.pack(fill="x", padx=18, pady=(0, 14))
+                                       anchor="w", font=("Segoe UI", 9))
+        self.signal_details.pack(fill="x", padx=12, pady=(0, 8))
 
-        metrics = tk.Frame(self.root, bg="#101722")
-        metrics.pack(fill="x", padx=20, pady=(0, 12))
-        self.metric_vars = {}
-        metric_names = [
-            ("price", "BTC PRICE"), ("change", "24H CHANGE"),
-            ("spot_delta", "SPOT DELTA 5M"), ("futures_delta", "FUTURES DELTA 5M"),
-            ("oi", "OPEN INTEREST"), ("funding", "FUNDING RATE"),
-            ("long_short", "GLOBAL LONG/SHORT"), ("book", "BINANCE DEPTH IMBALANCE"),
-            ("cg_imbalance", "COINGLASS IMBALANCE ±0.5%"),
-        ]
-        for index, (key, label) in enumerate(metric_names):
-            r, c = divmod(index, 3)
-            card = tk.Frame(metrics, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
-            card.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
-            tk.Label(card, text=label, bg="#172231", fg="#8fa4bb",
-                     font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=11, pady=(9, 3))
-            var = tk.StringVar(value="—")
-            self.metric_vars[key] = var
-            tk.Label(card, textvariable=var, bg="#172231", fg="#f0f5fb",
-                     font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=11, pady=(0, 10))
-        for column in range(3):
-            metrics.grid_columnconfigure(column, weight=1)
+        content = tk.Frame(self.root, bg="#101722")
+        content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
+        content.grid_columnconfigure(0, weight=2, minsize=330)
+        content.grid_columnconfigure(1, weight=3, minsize=520)
+        content.grid_rowconfigure(0, weight=1)
 
-        wall_panel = tk.Frame(self.root, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        wall_panel.pack(fill="x", padx=20, pady=(0, 12))
+        left = tk.Frame(content, bg="#101722")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+        right = tk.Frame(content, bg="#101722")
+        right.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+
+        market_panel = tk.Frame(left, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        market_panel.pack(fill="x", pady=(0, 7))
+        tk.Label(market_panel, text="BINANCE MARKET SNAPSHOT", bg="#172231", fg="#dce6f2",
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
+        market_frame = tk.Frame(market_panel, bg="#172231")
+        market_frame.pack(fill="x", padx=8, pady=(0, 8))
+        self.market_tree = ttk.Treeview(market_frame, columns=("metric", "value"),
+                                        show="headings", height=8)
+        self.market_tree.heading("metric", text="METRIC")
+        self.market_tree.heading("value", text="VALUE")
+        self.market_tree.column("metric", width=150, minwidth=125, anchor="w", stretch=True)
+        self.market_tree.column("value", width=170, minwidth=125, anchor="e", stretch=True)
+        self.market_tree.pack(fill="x", expand=True)
+        self.market_metric_labels = {
+            "price": "BTC price",
+            "change": "24H change",
+            "spot_delta": "Spot Delta 5M",
+            "futures_delta": "Futures Delta 5M",
+            "oi": "Open Interest",
+            "funding": "Funding rate",
+            "long_short": "Global Long/Short",
+            "book": "Binance depth imbalance",
+        }
+        self._market_metric_items = {}
+        for key, label in self.market_metric_labels.items():
+            self._market_metric_items[key] = self.market_tree.insert(
+                "", "end", iid=key, values=(label, "—")
+            )
+
+        score_panel = tk.Frame(left, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        score_panel.pack(fill="both", expand=True)
+        tk.Label(score_panel, text="ENTRY SCORE", bg="#172231", fg="#dce6f2",
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
+        self.score_tree = ttk.Treeview(score_panel, columns=("long", "short"),
+                                       show="headings", height=7)
+        self.score_tree.heading("long", text="LONG")
+        self.score_tree.heading("short", text="SHORT")
+        self.score_tree.column("long", width=190, minwidth=150, anchor="w")
+        self.score_tree.column("short", width=190, minwidth=150, anchor="w")
+        self.score_tree.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        cg_panel = tk.Frame(right, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        cg_panel.pack(fill="x", pady=(0, 7))
+        cg_header = tk.Frame(cg_panel, bg="#172231")
+        cg_header.pack(fill="x", padx=10, pady=(7, 4))
+        tk.Label(cg_header, text="COINGLASS ORDERBOOK DATA", bg="#172231", fg="#dce6f2",
+                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.cg_data_status_var = tk.StringVar(value="Đang chờ dữ liệu CoinGlass...")
+        tk.Label(cg_header, textvariable=self.cg_data_status_var, bg="#172231",
+                 fg="#9fb2c8", font=("Segoe UI", 8)).pack(side="right")
+        cg_table_frame = tk.Frame(cg_panel, bg="#172231")
+        cg_table_frame.pack(fill="x", padx=8, pady=(0, 8))
+        self.cg_data_tree = ttk.Treeview(
+            cg_table_frame, columns=("metric", "value", "detail"),
+            show="headings", height=6
+        )
+        self.cg_data_tree.heading("metric", text="DỮ LIỆU")
+        self.cg_data_tree.heading("value", text="GIÁ TRỊ")
+        self.cg_data_tree.heading("detail", text="CHI TIẾT")
+        self.cg_data_tree.column("metric", width=175, minwidth=135, anchor="w", stretch=True)
+        self.cg_data_tree.column("value", width=145, minwidth=115, anchor="e", stretch=True)
+        self.cg_data_tree.column("detail", width=160, minwidth=115, anchor="e", stretch=True)
+        self.cg_data_tree.pack(fill="x", expand=True)
+        self._cg_metric_items = {}
+        for key, label in (
+            ("last_price", "Last price"),
+            ("bid_depth", "Bid depth ±0.5%"),
+            ("ask_depth", "Ask depth ±0.5%"),
+            ("imbalance", "Imbalance ±0.5%"),
+            ("bid_wall", "Largest Bid Wall"),
+            ("ask_wall", "Largest Ask Wall"),
+        ):
+            self._cg_metric_items[key] = self.cg_data_tree.insert(
+                "", "end", iid="cg_" + key, values=(label, "—", "—")
+            )
+
+        wall_panel = tk.Frame(right, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        wall_panel.pack(fill="both", expand=True)
         wall_header = tk.Frame(wall_panel, bg="#172231")
-        wall_header.pack(fill="x", padx=12, pady=(9, 5))
-        tk.Label(wall_header, text="COINGLASS OFFICIAL WALL EVENTS · PLACED / FILLED / PULLED",
-                 bg="#172231", fg="#dce6f2", font=("Segoe UI", 10, "bold")).pack(side="left")
+        wall_header.pack(fill="x", padx=10, pady=(7, 4))
+        tk.Label(wall_header, text="OFFICIAL COINGLASS WALL EVENTS", bg="#172231",
+                 fg="#dce6f2", font=("Segoe UI", 9, "bold")).pack(side="left")
         self.cg_wall_status_var = tk.StringVar(value="Đang chờ đọc tab Wall events...")
         tk.Label(wall_header, textvariable=self.cg_wall_status_var,
                  bg="#172231", fg="#9fb2c8", font=("Segoe UI", 8)).pack(side="right")
-        cg_table_frame = tk.Frame(wall_panel, bg="#172231")
-        cg_table_frame.pack(fill="x", padx=10, pady=(0, 10))
+        cg_events_frame = tk.Frame(wall_panel, bg="#172231")
+        cg_events_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.cg_wall_tree = ttk.Treeview(
-            cg_table_frame, columns=("time", "event", "details"),
-            show="headings", height=5
+            cg_events_frame, columns=("time", "event", "details"),
+            show="headings", height=6
         )
-        self.cg_wall_tree.heading("time", text="TIME (AS SHOWN)")
-        self.cg_wall_tree.heading("event", text="COINGLASS EVENT")
+        self.cg_wall_tree.heading("time", text="TIME")
+        self.cg_wall_tree.heading("event", text="EVENT")
         self.cg_wall_tree.heading("details", text="VISIBLE ROW")
-        self.cg_wall_tree.column("time", width=150, minwidth=100, anchor="center", stretch=False)
-        self.cg_wall_tree.column("event", width=110, minwidth=95, anchor="center", stretch=False)
-        self.cg_wall_tree.column("details", width=820, minwidth=300, anchor="w", stretch=True)
-        cg_scroll = ttk.Scrollbar(cg_table_frame, orient="vertical", command=self.cg_wall_tree.yview)
+        self.cg_wall_tree.column("time", width=135, minwidth=105, anchor="center", stretch=False)
+        self.cg_wall_tree.column("event", width=85, minwidth=75, anchor="center", stretch=False)
+        self.cg_wall_tree.column("details", width=330, minwidth=190, anchor="w", stretch=True)
+        cg_scroll = ttk.Scrollbar(cg_events_frame, orient="vertical", command=self.cg_wall_tree.yview)
         self.cg_wall_tree.configure(yscrollcommand=cg_scroll.set)
-        self.cg_wall_tree.pack(side="left", fill="x", expand=True)
+        self.cg_wall_tree.pack(side="left", fill="both", expand=True)
         cg_scroll.pack(side="right", fill="y")
         self.cg_wall_tree.tag_configure("filled", foreground="#86efac")
         self.cg_wall_tree.tag_configure("pulled", foreground="#fcd34d")
         self.cg_wall_tree.tag_configure("placed", foreground="#cbd5e1")
         self._render_coinglass_wall_events({"tab_found": False, "events": []})
+        self._render_coinglass_metrics({})
 
-        lower = tk.Frame(self.root, bg="#101722")
-        lower.pack(fill="both", expand=True, padx=20, pady=(0, 12))
-        left = tk.Frame(lower, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        right = tk.Frame(lower, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
-        right.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        tk.Label(left, text="ĐIỂM TÍN HIỆU", bg="#172231", fg="#dce6f2",
-                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=10)
-        self.score_tree = ttk.Treeview(left, columns=("long", "short"), show="headings", height=8)
-        self.score_tree.heading("long", text="LONG")
-        self.score_tree.heading("short", text="SHORT")
-        self.score_tree.column("long", width=210, anchor="center")
-        self.score_tree.column("short", width=210, anchor="center")
-        self.score_tree.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        tk.Label(right, text="TÌNH TRẠNG DỮ LIỆU", bg="#172231", fg="#dce6f2",
-                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=10)
-        self.data_text = tk.Text(right, bg="#172231", fg="#cbd5e1", insertbackground="#ffffff",
-                                 relief="flat", wrap="word", height=8, font=("Consolas", 9))
-        self.data_text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        diagnostics = tk.Frame(self.root, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
+        diagnostics.pack(fill="x", padx=14, pady=(0, 5))
+        tk.Label(diagnostics, text="DATA STATUS / ENTRY REASONS", bg="#172231", fg="#90a3b8",
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=9, pady=(5, 2))
+        text_frame = tk.Frame(diagnostics, bg="#172231")
+        text_frame.pack(fill="x", padx=8, pady=(0, 6))
+        self.data_text = tk.Text(text_frame, bg="#172231", fg="#cbd5e1",
+                                 insertbackground="#ffffff", relief="flat",
+                                 wrap="word", height=4, font=("Consolas", 8))
+        data_scroll = ttk.Scrollbar(text_frame, orient="vertical", command=self.data_text.yview)
+        self.data_text.configure(yscrollcommand=data_scroll.set)
+        self.data_text.pack(side="left", fill="x", expand=True)
+        data_scroll.pack(side="right", fill="y")
         self.data_text.configure(state="disabled")
 
         footer = tk.Frame(self.root, bg="#101722")
-        footer.pack(fill="x", padx=20, pady=(0, 12))
-        self.footer_label = tk.Label(footer, text="CoinGlass LIVE · Không lưu snapshot · Không database · RAM-only",
+        footer.pack(fill="x", padx=14, pady=(0, 7))
+        self.footer_label = tk.Label(footer, text="RAM ONLY · NO DATABASE · MANUAL EXECUTION",
                                      bg="#101722", fg="#71869d", font=("Segoe UI", 8))
         self.footer_label.pack(side="left")
         self.last_scan_label = tk.Label(footer, text="Chưa quét", bg="#101722", fg="#71869d",
                                         font=("Segoe UI", 8))
         self.last_scan_label.pack(side="right")
+
+    def _update_market_metric(self, key, value):
+        item = self._market_metric_items.get(key)
+        label = self.market_metric_labels.get(key, key)
+        if item:
+            self.market_tree.item(item, values=(label, value))
+
+    def _render_coinglass_metrics(self, payload):
+        payload = payload if isinstance(payload, dict) else {}
+        available = bool(payload.get("available"))
+        self.cg_data_status_var.set(
+            "LIVE · VISIBLE PAGE" if available else "CHƯA CÓ SỐ LIỆU"
+        )
+        rows = {
+            "last_price": (fmt_price(payload.get("last_price")), "BTCUSDT Perp"),
+            "bid_depth": (fmt_num(payload.get("bid_depth"), 2, " USD"), "Below · ±0.5%"),
+            "ask_depth": (fmt_num(payload.get("ask_depth"), 2, " USD"), "Above · ±0.5%"),
+            "imbalance": (fmt_num(payload.get("imbalance_pct"), 2, "%"), "±0.5%"),
+            "bid_wall": (fmt_price(payload.get("largest_bid_wall_price")),
+                         fmt_num(payload.get("largest_bid_wall_size"), 2, " USD")),
+            "ask_wall": (fmt_price(payload.get("largest_ask_wall_price")),
+                         fmt_num(payload.get("largest_ask_wall_size"), 2, " USD")),
+        }
+        for key, (value, detail) in rows.items():
+            item = self._cg_metric_items.get(key)
+            if item:
+                self.cg_data_tree.item(item, values=(self.cg_data_tree.item(item, "values")[0], value, detail))
+
 
     def _set_status(self, text, good=False):
         self.status_label.configure(
@@ -232,11 +321,11 @@ class LiquidityHunterApp:
             spot = markets.get("spot", {})
             price = futures.get("price") or spot.get("price")
             if price is not None:
-                self.metric_vars["price"].set(fmt_price(price))
+                self._update_market_metric("price", fmt_price(price))
             if spot.get("fresh"):
-                self.metric_vars["spot_delta"].set(fmt_delta(spot.get("delta_5m_quote")))
+                self._update_market_metric("spot_delta", fmt_delta(spot.get("delta_5m_quote")))
             if futures.get("fresh"):
-                self.metric_vars["futures_delta"].set(fmt_delta(futures.get("delta_5m_quote")))
+                self._update_market_metric("futures_delta", fmt_delta(futures.get("delta_5m_quote")))
             if live.get("fresh"):
                 self.realtime_label.configure(text="REALTIME STREAM: LIVE", fg="#4ade80")
             elif live.get("connected"):
@@ -391,7 +480,8 @@ class LiquidityHunterApp:
             "cg_imbalance": fmt_num(snapshot.get("coinglass", {}).get("imbalance_pct"), 2, "%"),
         }
         for key, value in values.items():
-            self.metric_vars[key].set(value)
+            self._update_market_metric(key, value)
+        self._render_coinglass_metrics(snapshot.get("coinglass", {}))
 
         self.score_tree.delete(*self.score_tree.get_children())
         long_result = analysis.get("long", {})
