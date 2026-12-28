@@ -530,7 +530,7 @@ class LiquidityHunterApp:
             result = upload_diagnostic_report(report, token)
         except GitHubReportError as exc:
             error = str(exc)
-            if exc.status_code == 401:
+            if exc.status_code in (401, 403):
                 try:
                     delete_github_token()
                 except CredentialStoreError:
