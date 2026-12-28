@@ -5,7 +5,7 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 ## Scope
 - The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
 - CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools.
-- Binance Wall Events are derived from consecutive top-500-level Spot/Futures REST depth snapshots held in RAM: appeared, increased, reduced, disappeared, moved and reloaded. The sampling interval is the scan interval, normally about 60 seconds. A disappeared wall is not labelled Filled or Pulled. CoinGlass raw Wall Filled/Pulled WebSocket events remain undecoded.
+- Binance Wall Events are shown in a dedicated table in the desktop app, derived from consecutive top-500-level Spot/Futures REST depth snapshots held in RAM: appeared, increased, reduced, disappeared, moved and reloaded. The table shows UTC time, market, Bid/Ask, event, price, size and classification. The sampling interval is normally about 60 seconds. A disappeared wall is not labelled Filled or Pulled. CoinGlass raw Wall Filled/Pulled WebSocket events remain undecoded.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
 - Binance snapshots, raw top-500 depth levels, derived Wall Events, CoinGlass page metrics and short rolling Spot/Futures flow buffers stay in RAM only. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
 - Automatic scan every 60 seconds, plus a manual Refresh button.

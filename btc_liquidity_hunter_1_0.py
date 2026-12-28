@@ -54,8 +54,8 @@ class LiquidityHunterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("BTC Liquidity Hunter 1.0")
-        self.root.geometry("1160x820")
-        self.root.minsize(980, 700)
+        self.root.geometry("1280x960")
+        self.root.minsize(1080, 800)
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
         self.coinglass = CoinGlassBrowserFeed()
@@ -147,6 +147,45 @@ class LiquidityHunterApp:
                      font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=11, pady=(0, 10))
         for column in range(3):
             metrics.grid_columnconfigure(column, weight=1)
+
+        wall_panel = tk.Frame(self.root, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        wall_panel.pack(fill="x", padx=20, pady=(0, 12))
+        wall_header = tk.Frame(wall_panel, bg="#172231")
+        wall_header.pack(fill="x", padx=12, pady=(9, 5))
+        tk.Label(wall_header, text="WALL EVENTS · BINANCE SPOT + FUTURES",
+                 bg="#172231", fg="#dce6f2", font=("Segoe UI", 10, "bold")).pack(side="left")
+        self.wall_status_var = tk.StringVar(value="Đang chờ snapshot order book đầu tiên...")
+        tk.Label(wall_header, textvariable=self.wall_status_var,
+                 bg="#172231", fg="#9fb2c8", font=("Segoe UI", 8)).pack(side="right")
+
+        wall_table_frame = tk.Frame(wall_panel, bg="#172231")
+        wall_table_frame.pack(fill="x", padx=10, pady=(0, 9))
+        wall_columns = ("time", "market", "side", "event", "price", "notional", "change", "certainty")
+        self.wall_tree = ttk.Treeview(wall_table_frame, columns=wall_columns,
+                                      show="headings", height=5)
+        wall_headers = {
+            "time": ("UTC", 145, "center"),
+            "market": ("MARKET", 75, "center"),
+            "side": ("SIDE", 58, "center"),
+            "event": ("WALL EVENT", 155, "center"),
+            "price": ("PRICE", 105, "e"),
+            "notional": ("SIZE (USDT)", 125, "e"),
+            "change": ("CHANGE", 82, "e"),
+            "certainty": ("CLASSIFICATION", 190, "center"),
+        }
+        for column, (heading, width, anchor) in wall_headers.items():
+            self.wall_tree.heading(column, text=heading)
+            self.wall_tree.column(column, width=width, minwidth=55, anchor=anchor, stretch=True)
+        wall_scroll = ttk.Scrollbar(wall_table_frame, orient="vertical", command=self.wall_tree.yview)
+        self.wall_tree.configure(yscrollcommand=wall_scroll.set)
+        self.wall_tree.pack(side="left", fill="x", expand=True)
+        wall_scroll.pack(side="right", fill="y")
+        self.wall_tree.tag_configure("positive", foreground="#86efac")
+        self.wall_tree.tag_configure("negative", foreground="#fda4af")
+        self.wall_tree.tag_configure("warning", foreground="#fcd34d")
+        self.wall_tree.tag_configure("neutral", foreground="#cbd5e1")
+        self._wall_first_render = True
+        self._render_wall_events({"baseline_ready": False, "recent_events": [], "tracked_wall_count": {}})
 
         lower = tk.Frame(self.root, bg="#101722")
         lower.pack(fill="both", expand=True, padx=20, pady=(0, 12))
@@ -302,6 +341,7 @@ class LiquidityHunterApp:
             )
             detail += "Hệ thống không ép tạo tín hiệu khi thiếu xác nhận."
         self.signal_details.configure(text=detail)
+        self._render_wall_events(snapshot.get("wall_events", {}))
 
         ticker = snapshot.get("ticker_24h", {})
         change = ticker.get("priceChangePercent")
@@ -369,7 +409,7 @@ class LiquidityHunterApp:
         lines.append("Limit: CoinGlass raw Wall Filled/Pulled stream is not decoded.")
         walls = snapshot.get("wall_events", {})
         lines.append("")
-        lines.append("BINANCE WALL EVENTS (RAM-ONLY SNAPSHOT COMPARISON):")
+        lines.append("BINANCE WALL EVENTS: xem bảng WALL EVENTS riêng phía trên.")
         lines.append("Status: " + ("baseline ready" if walls.get("baseline_ready") else "waiting for first valid order-book baseline"))
         lines.append("Source: " + str(walls.get("source", "not available")))
         tracked = walls.get("tracked_wall_count", {})
@@ -422,6 +462,65 @@ class LiquidityHunterApp:
             lines.append("")
             lines.append("Top Trader data: optional, requires Binance API key with read-only market data permission.")
         self._write_data_text("\n".join(lines))
+
+    def _render_wall_events(self, walls):
+        walls = walls if isinstance(walls, dict) else {}
+        tracked = walls.get("tracked_wall_count", {})
+        baseline = bool(walls.get("baseline_ready"))
+        status = "BASELINE OK" if baseline else "ĐANG LẤY SNAPSHOT CƠ SỞ"
+        status += " · Spot B/A %s/%s · Futures B/A %s/%s" % (
+            tracked.get("spot_bid", 0), tracked.get("spot_ask", 0),
+            tracked.get("futures_bid", 0), tracked.get("futures_ask", 0),
+        )
+        status += " · Lịch sử RAM: tối đa 80 sự kiện"
+        self.wall_status_var.set(status)
+
+        self.wall_tree.delete(*self.wall_tree.get_children())
+        events = walls.get("recent_events", [])
+        if not isinstance(events, list):
+            events = []
+        # The monitor appends chronologically; the table displays newest first.
+        for event in reversed(events[-80:]):
+            event_type = str(event.get("event_type", "UNKNOWN"))
+            market = str(event.get("market", "")).upper()
+            side = str(event.get("side", "")).upper()
+            price = event.get("price")
+            notional = event.get("notional_usdt")
+            if notional is None:
+                notional = event.get("previous_notional_usdt")
+            change = event.get("change_pct")
+            if event_type == "WALL_DISAPPEARED":
+                certainty = "Filled / Pulled chưa xác minh"
+                tag = "negative"
+            elif event_type in ("WALL_APPEARED", "WALL_INCREASED", "WALL_RELOADED"):
+                certainty = "Thay đổi quan sát từ snapshot"
+                tag = "positive"
+            elif event_type == "WALL_REDUCED":
+                certainty = "Giảm quy mô quan sát được"
+                tag = "warning"
+            else:
+                certainty = "Dịch chuyển suy luận từ snapshot"
+                tag = "neutral"
+            self.wall_tree.insert("", "end", values=(
+                utc_text(event.get("timestamp_ms")),
+                market,
+                side,
+                event_type.replace("WALL_", "").replace("_", " "),
+                fmt_price(price),
+                fmt_num(notional, 0),
+                fmt_num(change, 1, "%") if change is not None else "—",
+                certainty,
+            ), tags=(tag,))
+
+        if not events:
+            message = (
+                "Đang chờ snapshot thứ hai để so sánh Wall."
+                if baseline else
+                "Đang lấy baseline — cần snapshot order book hợp lệ từ Binance."
+            )
+            self.wall_tree.insert("", "end", values=(
+                "—", "—", "—", "NO EVENTS", "—", "—", "—", message
+            ), tags=("neutral",))
 
     def _write_data_text(self, value):
         self.data_text.configure(state="normal")
