@@ -7,7 +7,10 @@ from unittest.mock import patch
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import CoinGlassBrowserFeed, parse_visible_summary, parse_visible_wall_events
-from realtime_stream import (\n    BinanceRealtimeStream, decode_stream_message,\n    FUTURES_TRADE_STREAM_URL, FUTURES_BOOK_STREAM_URL,\n)
+from realtime_stream import (
+    BinanceRealtimeStream, decode_stream_message,
+    FUTURES_TRADE_STREAM_URL, FUTURES_BOOK_STREAM_URL,
+)
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
