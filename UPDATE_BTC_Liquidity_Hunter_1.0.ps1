@@ -13,7 +13,7 @@ $files=@(
   @{Name='README';File='README.md';Markers=@('LiquidityHeatmap/BTC','This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots')},
   @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','coinglass_browser','LiquidityHeatmap/BTC')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
-  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','CoinGlass browser feed','coinglass_browser.py')}
+  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','CoinGlass browser feed','coinglass_browser.py','wall_events.py')}
 )
 $running=@(Get-CimInstance Win32_Process | Where-Object {
   $_.Name -in @('python.exe','pythonw.exe','py.exe') -and $_.CommandLine -and
@@ -59,6 +59,16 @@ try {
       elseif((-not $entry.HadOriginal) -and (Test-Path -LiteralPath $entry.Target)){ Remove-Item -LiteralPath $entry.Target -Force }
     }
     throw
+  }
+  # Remove the retired Binance REST-derived Wall Events module from existing local folders.
+  $obsoletePath=Join-Path $root 'wall_events.py'
+  if(Test-Path -LiteralPath $obsoletePath){
+    try {
+      Remove-Item -LiteralPath $obsoletePath -Force
+      Write-Host 'Removed obsolete wall_events.py (Binance REST-derived Wall Events disabled).' -ForegroundColor Green
+    } catch {
+      Write-Warning ('Could not remove obsolete wall_events.py: '+$_.Exception.Message)
+    }
   }
   Write-Host 'UPDATE COMPLETED SUCCESSFULLY' -ForegroundColor Green
 } catch {
