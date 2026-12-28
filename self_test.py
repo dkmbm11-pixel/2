@@ -560,6 +560,65 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertEqual(snapshot["top_trader_position"]["sample_count"], 13)
         self.assertTrue(snapshot["api_key_configured"])
 
+    def test_top_trader_api_errors_do_not_mark_core_binance_data_incomplete(self):
+        collector = BinanceMarketData(api_key="read-only-test-key")
+
+        def futures_with_top_trader_errors(path, params=None, require_key=False):
+            if path in (
+                "/futures/data/topLongShortAccountRatio",
+                "/futures/data/topLongShortPositionRatio",
+            ):
+                raise RuntimeError("mock Top Trader endpoint permission error")
+            return self._mock_futures(path, params, require_key)
+
+        with (
+            patch.object(
+                collector, "_candles",
+                return_value=[
+                    {**bar, "quote_volume": 100.0, "taker_buy_quote": 60.0}
+                    for bar in make_bars()
+                ],
+            ),
+            patch.object(collector, "_spot", side_effect=self._mock_spot),
+            patch.object(collector, "_futures", side_effect=futures_with_top_trader_errors),
+        ):
+            snapshot = collector.fetch_snapshot()
+
+        self.assertTrue(snapshot["critical_ok"], snapshot["missing_required"])
+        self.assertTrue(snapshot["data_quality"]["ok"])
+        self.assertIn("top_trader_account", snapshot["errors"])
+        self.assertIn("top_trader_position", snapshot["errors"])
+        self.assertTrue(any("optional endpoint error" in item for item in snapshot["optional_missing"]))
+
+    def test_partial_top_trader_history_is_optional_and_does_not_block(self):
+        collector = BinanceMarketData(api_key="read-only-test-key")
+
+        def futures_with_partial_top_trader(path, params=None, require_key=False):
+            if path == "/futures/data/topLongShortAccountRatio":
+                return make_ratio_history("longShortRatio", 1.2, count=4)
+            if path == "/futures/data/topLongShortPositionRatio":
+                return make_ratio_history("longShortRatio", 1.3, count=8)
+            return self._mock_futures(path, params, require_key)
+
+        with (
+            patch.object(
+                collector, "_candles",
+                return_value=[
+                    {**bar, "quote_volume": 100.0, "taker_buy_quote": 60.0}
+                    for bar in make_bars()
+                ],
+            ),
+            patch.object(collector, "_spot", side_effect=self._mock_spot),
+            patch.object(collector, "_futures", side_effect=futures_with_partial_top_trader),
+        ):
+            snapshot = collector.fetch_snapshot()
+
+        self.assertTrue(snapshot["critical_ok"], snapshot["missing_required"])
+        self.assertIsNotNone(snapshot["top_trader_account"])
+        self.assertIsNotNone(snapshot["top_trader_position"])
+        self.assertTrue(any("4/13 samples (optional)" in item for item in snapshot["optional_missing"]))
+        self.assertTrue(any("8/13 samples (optional)" in item for item in snapshot["optional_missing"]))
+
 
 class UpdaterTests(unittest.TestCase):
     def test_updater_script_and_readme_markers_are_encoding_safe(self):
