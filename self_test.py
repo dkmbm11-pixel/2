@@ -3,10 +3,13 @@
 import unittest
 import time
 import tempfile
+import json
+import base64
 from pathlib import Path
 from unittest.mock import patch
 
 import credential_store
+import github_report
 from market_data import BinanceMarketData
 
 from signal_engine import (
@@ -46,6 +49,22 @@ class CredentialStoreTests(unittest.TestCase):
                 credential_store.delete_api_key()
                 self.assertFalse(path.exists())
                 self.assertEqual(credential_store.load_api_key(), "")
+
+
+    def test_github_token_uses_separate_encrypted_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "github_upload_token.dpapi"
+            with (
+                patch.object(credential_store, "github_token_file_path", return_value=path),
+                patch.object(credential_store, "_protect", side_effect=lambda value, description=None: bytes(byte ^ 0xA5 for byte in value)),
+                patch.object(credential_store, "_unprotect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
+            ):
+                credential_store.save_github_token("github-test-token")
+                self.assertTrue(path.exists())
+                self.assertNotIn(b"github-test-token", path.read_bytes())
+                self.assertEqual(credential_store.load_github_token(), "github-test-token")
+                credential_store.delete_github_token()
+                self.assertFalse(path.exists())
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -620,6 +639,63 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertTrue(any("8/13 samples (optional)" in item for item in snapshot["optional_missing"]))
 
 
+class GitHubReportTests(unittest.TestCase):
+    def test_diagnostic_report_excludes_credentials_and_contains_missing_data(self):
+        report = github_report.build_diagnostic_report(
+            {
+                "symbol": "BTCUSDT",
+                "as_of_ms": 123456789,
+                "critical_ok": False,
+                "missing_required": ["taker_ratio: 2/13 samples"],
+                "optional_missing": [],
+                "data_quality": {"ok": False, "missing": ["taker_ratio: 2/13 samples"]},
+                "errors": {},
+                "spot_klines": {"1m": [{"open_time_ms": 1, "close_time_ms": 2}]},
+                "futures_klines": {},
+                "api_key_configured": True,
+                "flow": {},
+                "realtime": {"markets": {}},
+            },
+            {"decision": "WAIT", "bias": "NEUTRAL", "long": {}, "short": {}},
+            secrets=("binance-secret-key", "github_pat_supersecret"),
+        )
+        encoded = json.dumps(report, ensure_ascii=False)
+        self.assertIn("taker_ratio: 2/13 samples", encoded)
+        self.assertNotIn("binance-secret-key", encoded)
+        self.assertNotIn("github_pat_supersecret", encoded)
+        self.assertNotIn("api_key_configured", encoded)
+
+    def test_upload_sends_report_json_not_token_in_body(self):
+        report = {"report_schema": "btc-liquidity-hunter-diagnostic-v1", "value": 12}
+        response = (
+            b'{"content":{"html_url":"https://github.com/dkmbm11-pixel/2/blob/main/reports/example.json"},'
+            b'"commit":{"sha":"abc123","html_url":"https://github.com/dkmbm11-pixel/2/commit/abc123"}}'
+        )
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return response
+
+        with patch.object(github_report, "urlopen", return_value=FakeResponse()) as mocked:
+            result = github_report.upload_diagnostic_report(report, "github-test-token")
+
+        request = mocked.call_args.args[0]
+        body = json.loads(request.data.decode("utf-8"))
+        decoded = base64.b64decode(body["content"]).decode("utf-8")
+        self.assertEqual(json.loads(decoded), report)
+        self.assertNotIn("github-test-token", decoded)
+        self.assertEqual(request.get_header("Authorization"), "Bearer github-test-token")
+        self.assertTrue(result["url"].startswith("https://github.com/"))
+
+    def test_upload_requires_a_github_token(self):
+        with self.assertRaises(github_report.GitHubReportError):
+            github_report.upload_diagnostic_report({"report": True}, "")
+
+
 class UpdaterTests(unittest.TestCase):
     def test_updater_script_and_readme_markers_are_encoding_safe(self):
         root = Path(__file__).resolve().parent
@@ -688,6 +764,20 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("binance_api_key.dpapi", store)
         self.assertIn("dpapi", readme)
         self.assertIn("localappdata", readme)
+
+    def test_app_wires_github_report_button_and_background_upload(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        launcher = (root / "START_BTC_Liquidity_Hunter_1.0.bat").read_text(encoding="utf-8")
+        report_module = (root / "github_report.py").read_text(encoding="utf-8")
+        self.assertIn('text="↑ Up Report"', app)
+        self.assertIn("def _upload_report(self)", app)
+        self.assertIn("upload_diagnostic_report(report, token)", app)
+        self.assertIn("save_github_token(token)", app)
+        self.assertIn("def upload_diagnostic_report", report_module)
+        self.assertIn("github_report.py", updater)
+        self.assertIn("import github_report", launcher)
 
     def test_desktop_app_has_no_coinglass_ui_or_browser_launcher(self):
         root = Path(__file__).resolve().parent
