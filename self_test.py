@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
+import os
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 from signal_engine import analyze_market, atr, ema
-from coinglass_browser import parse_visible_summary, parse_visible_wall_events
+from coinglass_browser import CoinGlassBrowserFeed, parse_visible_summary, parse_visible_wall_events
 from realtime_stream import BinanceRealtimeStream, decode_stream_message
 
 
@@ -20,6 +22,34 @@ def make_bars(count=80, start=50000.0, step=5.0):
             "volume": 100.0 + (index % 7),
         })
     return bars
+
+
+class BrowserDetectionTests(unittest.TestCase):
+    def test_explicit_coinglass_browser_path_has_priority(self):
+        selected = "/opt/test-browser/chromium"
+        with patch.dict(os.environ, {"COINGLASS_BROWSER_PATH": selected}, clear=True):
+            with patch("coinglass_browser.shutil.which", return_value=None):
+                with patch("coinglass_browser.os.path.isfile", side_effect=lambda path: path == selected):
+                    self.assertEqual(CoinGlassBrowserFeed._browser_path(), selected)
+
+    def test_chromium_is_detected_from_windows_install_location(self):
+        expected = os.path.join("/tmp/programfiles", "Chromium", "Application", "chrome.exe")
+        env = {
+            "PROGRAMFILES": "/tmp/programfiles",
+            "PROGRAMFILES(X86)": "/tmp/programfiles-x86",
+            "LOCALAPPDATA": "/tmp/localappdata",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with patch("coinglass_browser.shutil.which", return_value=None):
+                with patch("coinglass_browser.os.path.isfile", side_effect=lambda path: path == expected):
+                    self.assertEqual(CoinGlassBrowserFeed._browser_path(), expected)
+
+    def test_chromium_browser_on_path_is_detected(self):
+        expected = "/usr/bin/chromium"
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("coinglass_browser.shutil.which", side_effect=lambda name: expected if name == "chromium" else None):
+                with patch("coinglass_browser.os.path.isfile", side_effect=lambda path: path == expected):
+                    self.assertEqual(CoinGlassBrowserFeed._browser_path(), expected)
 
 
 class RealtimeStreamTests(unittest.TestCase):

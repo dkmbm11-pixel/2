@@ -4,7 +4,7 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 
 ## Scope
 - The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
-- CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools and shown in a dedicated compact table in the desktop UI.
+- CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chromium-based browser DevTools (Chrome/Edge/Chromium) and shown in a dedicated compact table in the desktop UI.
 - The compact desktop layout separates the CoinGlass order-book metrics table from the official Wall Events table. The app selects the official CoinGlass **Wall events** tab and reads only visible rows explicitly marked Placed, Filled or Pulled. This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots. If the CoinGlass tab or rows are unavailable, the app reports that state rather than inventing events.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
 - Binance market metrics, CoinGlass page metrics, visible CoinGlass Wall Events and short rolling Spot/Futures flow buffers stay in RAM only. Binance order-book depth is used only for ordinary depth metrics, never to create Wall Events. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
@@ -27,11 +27,19 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 
 ## Windows
 1. Extract the repository contents into a dedicated folder, separate from Binance 1.0.
-2. Run START_BTC_Liquidity_Hunter_1.0.bat; Chrome or Edge opens the CoinGlass BTC page automatically.
+2. Run START_BTC_Liquidity_Hunter_1.0.bat; The app auto-detects Chrome, Edge or Chromium and opens the CoinGlass BTC page automatically.
 3. On first launch, complete any CoinGlass login/cookie prompt in that browser window.
 4. To update later, close the application and run UPDATE_BTC_Liquidity_Hunter_1.0.bat.
 
-Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled, plus Chrome or Edge for CoinGlass context. The launcher installs `websocket-client` from `requirements.txt` for the live Binance WebSocket streams.
+Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled, plus a Chromium-based browser (Google Chrome, Microsoft Edge or Chromium) for CoinGlass context. The launcher installs `websocket-client` from `requirements.txt` for the live Binance WebSocket streams.
+
+Chromium is auto-detected from PATH and common Windows install locations. To select a specific or portable build, set `COINGLASS_BROWSER_PATH` to its executable before starting the app. Example PowerShell command:
+
+```powershell
+[Environment]::SetEnvironmentVariable('COINGLASS_BROWSER_PATH', 'C:\\Chromium\\Application\\chrome.exe', 'User')
+```
+
+Restart the app after changing this setting. The app uses a dedicated profile under `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\coinglass_browser_profile` so CoinGlass login cookies stay separate from your everyday browser profile.
 
 ## Optional API key
 Set BINANCE_API_KEY in the Windows environment before launching. Use a market-data/read-only key only. Do not enable trading or withdrawal permissions. The application never persists the key.

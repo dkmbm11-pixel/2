@@ -498,9 +498,17 @@ class CoinGlassBrowserFeed:
 
     @staticmethod
     def _browser_path():
+        # An explicit path always wins; expand Windows environment variables and
+        # accept paths pasted with surrounding quotes from browser shortcuts.
+        configured = os.path.expandvars(
+            os.path.expanduser(os.environ.get("COINGLASS_BROWSER_PATH", "").strip().strip('"'))
+        )
         candidates = [
-            os.environ.get("COINGLASS_BROWSER_PATH", ""),
-            shutil.which("chrome"), shutil.which("msedge"), shutil.which("chromium"),
+            configured,
+            shutil.which("chrome"),
+            shutil.which("msedge"),
+            shutil.which("chromium"),
+            shutil.which("chromium-browser"),
         ]
         roots = (
             os.environ.get("PROGRAMFILES", "C:\\Program Files"),
@@ -508,20 +516,36 @@ class CoinGlassBrowserFeed:
             os.environ.get("LOCALAPPDATA", ""),
         )
         for root in roots:
-            if root:
-                candidates.extend((
-                    os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
-                    os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
-                ))
+            if not root:
+                continue
+            candidates.extend((
+                os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+                # Chromium builds generally ship as chrome.exe; some portable
+                # packages expose chromium.exe instead.
+                os.path.join(root, "Chromium", "Application", "chrome.exe"),
+                os.path.join(root, "Chromium", "Application", "chromium.exe"),
+                os.path.join(root, "Chromium", "chrome.exe"),
+                os.path.join(root, "Chromium", "chromium.exe"),
+                os.path.join(root, "Programs", "Chromium", "Application", "chrome.exe"),
+                os.path.join(root, "Programs", "Chromium", "Application", "chromium.exe"),
+            ))
+        seen = set()
         for path in candidates:
-            if path and os.path.isfile(path):
+            if not path:
+                continue
+            normalized = os.path.normcase(os.path.abspath(path))
+            if normalized in seen:
+                continue
+            seen.add(normalized)
+            if os.path.isfile(path):
                 return path
         return None
 
     def _launch_browser(self):
         path = self._browser_path()
         if not path:
-            raise RuntimeError("Không tìm thấy Chrome/Edge. Cài một trong hai trình duyệt để kết nối CoinGlass.")
+            raise RuntimeError("Không tìm thấy Chrome/Edge/Chromium. Cài trình duyệt hoặc đặt COINGLASS_BROWSER_PATH trỏ tới file .exe.")
         local = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         profile = os.path.join(local, "BTC_Liquidity_Hunter", "coinglass_browser_profile")
         os.makedirs(profile, exist_ok=True)
