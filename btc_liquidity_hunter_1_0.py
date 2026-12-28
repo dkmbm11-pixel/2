@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime, timezone
 
+from credential_store import CredentialStoreError, load_api_key, save_api_key, delete_api_key
 from market_data import BinanceMarketData
 from signal_engine import analyze_market
 from realtime_stream import BinanceRealtimeStream
@@ -56,7 +57,16 @@ class LiquidityHunterApp:
         self.root.geometry("1220x780")
         self.root.minsize(980, 680)
         self.root.configure(bg="#101722")
-        self.market_data = BinanceMarketData()
+        self.api_key_load_error = ""
+        try:
+            stored_api_key = load_api_key()
+        except CredentialStoreError as exc:
+            stored_api_key = ""
+            self.api_key_load_error = str(exc)
+        self.api_key_source = "file" if stored_api_key else ""
+        self.market_data = BinanceMarketData(api_key=stored_api_key or None)
+        if not self.api_key_source and self.market_data.api_key:
+            self.api_key_source = "environment"
         self.api_key_visible = False
         self.realtime = BinanceRealtimeStream()
         self.realtime.start()
@@ -139,7 +149,14 @@ class LiquidityHunterApp:
             api_panel, text="Xóa key", command=self._clear_api_key
         )
         self.api_key_clear_button.pack(side="left", padx=(0, 8), pady=5)
-        key_status = "Đã nạp key từ môi trường" if self.market_data.api_key else "Chưa nhập key · Top Trader không khả dụng"
+        if self.api_key_source == "file":
+            key_status = "Đã nạp key từ file mã hóa DPAPI"
+        elif self.api_key_source == "environment":
+            key_status = "Đã nạp key từ biến môi trường"
+        elif self.api_key_load_error:
+            key_status = "Không đọc được file key · vui lòng nhập lại"
+        else:
+            key_status = "Chưa nhập key · Top Trader không khả dụng"
         self.api_key_status = tk.Label(
             api_panel, text=key_status, bg="#172231", fg="#93a7bd",
             font=("Segoe UI", 8)
@@ -303,12 +320,22 @@ class LiquidityHunterApp:
         if not key:
             self._clear_api_key()
             return
+        try:
+            saved_path = save_api_key(key)
+        except CredentialStoreError as exc:
+            messagebox.showerror(
+                "Không thể lưu Binance API key",
+                "Key chưa được áp dụng vì không lưu được file mã hóa.\\n\\n%s" % exc,
+            )
+            return
         self.market_data.set_api_key(key)
+        self.api_key_source = "file"
+        self.api_key_load_error = ""
         self.api_key_status.configure(
-            text="Đã nhập key trong RAM · đang kiểm tra Top Trader",
-            fg="#fbbf24",
+            text="Đã lưu key mã hóa DPAPI · đang kiểm tra Top Trader",
+            fg="#4ade80",
         )
-        self.request_scan("Áp dụng Binance API key")
+        self.request_scan("Lưu và áp dụng Binance API key")
 
     def _clear_api_key(self):
         if self.scan_running:
@@ -317,10 +344,16 @@ class LiquidityHunterApp:
                 fg="#fbbf24",
             )
             return
+        try:
+            delete_api_key()
+        except CredentialStoreError as exc:
+            messagebox.showerror("Không thể xóa Binance API key", str(exc))
+            return
         self.api_key_var.set("")
         self.market_data.set_api_key("")
+        self.api_key_source = ""
         self.api_key_status.configure(
-            text="Đã xóa key khỏi RAM · Top Trader không khả dụng",
+            text="Đã xóa key khỏi RAM và file mã hóa",
             fg="#93a7bd",
         )
         self.request_scan("Xóa Binance API key")
