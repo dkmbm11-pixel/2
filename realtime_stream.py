@@ -302,17 +302,25 @@ class BinanceRealtimeStream:
                             if bridges_snapshot(event)
                         ), None)
                         if bridge_index is None:
-                            later = [
-                                event for event in events
-                                if event["final_update_id"] >= snapshot_id
-                                if market == "futures"
-                            ] if market == "futures" else [
-                                event for event in events
-                                if event["final_update_id"] > snapshot_id
-                            ]
-                            if later and min(event["first_update_id"] for event in later) > snapshot_id + 1:
+                            if market == "futures":
+                                later = [
+                                    event for event in events
+                                    if event["final_update_id"] >= snapshot_id
+                                ]
+                                sequence_gap = bool(later)
+                            else:
+                                later = [
+                                    event for event in events
+                                    if event["final_update_id"] > snapshot_id
+                                ]
+                                sequence_gap = bool(
+                                    later and min(event["first_update_id"] for event in later)
+                                    > snapshot_id + 1
+                                )
+                            if sequence_gap:
                                 state["depth_buffer"].clear()
                                 need_new_snapshot = True
+                                state["depth_error"] = "Depth snapshot bridge gap; resynchronizing"
                                 break
                             state["depth_buffer"] = deque(
                                 (event for event in events if event["final_update_id"] > snapshot_id),
