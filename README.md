@@ -13,6 +13,8 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - Structural REST scan every 60 seconds, plus manual Refresh. Live ticks update the dashboard but do not bypass closed-candle Entry confirmation.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts when the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
+- The optional **Up Report** button uploads a redacted diagnostic JSON to `reports/btc-liquidity-hunter/` in this repository. Each upload creates a timestamped file; reports include data quality, REST sample/timestamp summaries, realtime status and signal diagnostics, but not API keys, GitHub tokens, full local order books or full candle history.
+- First upload requires a GitHub Fine-grained Personal Access Token scoped only to this repository with **Contents: Read and write** permission. The token is encrypted locally with Windows DPAPI at `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\github_upload_token.dpapi`, separately from the Binance API key. Every upload asks for confirmation because the repository may be public.
 - Binance API keys entered in the desktop app are encrypted with Windows DPAPI and saved outside the repository at `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\binance_api_key.dpapi`. The encrypted file is bound to the current Windows user; it is not uploaded, committed or synced to GitHub.
 - Core public market-data endpoints work without an API key. Binance's Top Trader Account Ratio and Top Trader Position Ratio endpoints use the `X-MBX-APIKEY` header; no request signature or trading permission is needed, and the key is never used for trading.
 
@@ -42,6 +44,11 @@ Requires Python 3.11–3.14 64-bit with Tcl/Tk enabled. The launcher installs `w
 Enter the Binance API key in the `BINANCE API KEY · TOP TRADER` field and press `Áp dụng`. The app encrypts it with Windows DPAPI and saves it to `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\binance_api_key.dpapi`; the key is automatically decrypted for the same Windows user when the app next starts. Use `Xóa key` to remove both the in-memory key and the encrypted file. If Windows is reinstalled, the Windows user profile changes, or DPAPI cannot decrypt the file, enter the key again. The optional `BINANCE_API_KEY` environment variable remains supported as a fallback when no saved key exists.
 
 Top Trader Account Ratio and Position Ratio requests use the API key header but are not signed requests. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key.
+
+## Upload report
+Press **↑ Up Report** after a successful scan. On first use, enter a GitHub Fine-grained Personal Access Token scoped to this repository with **Contents: Read and write** permission. The token is stored separately from the Binance key using Windows DPAPI. Confirm each upload; diagnostic JSON files are committed under `reports/btc-liquidity-hunter/` and can be publicly visible. The report contains diagnostic summaries only, not complete candle history, raw order-book levels, Binance API keys or GitHub credentials.
+
+To create the token, open GitHub Settings → Developer settings → Fine-grained personal access tokens. Limit repository access to `dkmbm11-pixel/2` and grant only **Contents: Read and write**.
 
 ## Validation
 Run: `python -m unittest self_test`
