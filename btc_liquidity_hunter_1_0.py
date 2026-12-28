@@ -646,6 +646,8 @@ class LiquidityHunterApp:
              "OK" if short_result.get("flow", {}).get("realtime_ready") else "WAIT"),
             ("Dynamic Depth", "OK" if long_result.get("live_market_quality", {}).get("ok") else "WAIT",
              "OK" if short_result.get("live_market_quality", {}).get("ok") else "WAIT"),
+            ("Depth Band ±0.5%", "FULL" if all((snapshot.get("realtime") or {}).get("markets", {}).get(name, {}).get("depth_coverage") for name in ("spot", "futures")) else "PARTIAL",
+             "FULL" if all((snapshot.get("realtime") or {}).get("markets", {}).get(name, {}).get("depth_coverage") for name in ("spot", "futures")) else "PARTIAL"),
             ("Flow confirm", "Có" if long_result.get("flow", {}).get("confirmed") else "Không",
              "Có" if short_result.get("flow", {}).get("confirmed") else "Không"),
             ("Entry status", "READY" if long_result.get("ready") else "WAIT",
