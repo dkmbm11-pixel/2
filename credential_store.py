@@ -108,20 +108,24 @@ def save_api_key(api_key: str) -> Path:
 
     encrypted = _protect(key.encode("utf-8"))
     path = credential_file_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".binance-key-", suffix=".tmp", dir=str(path.parent))
+    temp_name = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".binance-key-", suffix=".tmp", dir=str(path.parent))
         with os.fdopen(fd, "wb") as handle:
             handle.write(encrypted)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, path)
+    except OSError as exc:
+        raise CredentialStoreError("Could not save the encrypted Binance API key: %s" % exc) from exc
     finally:
-        try:
-            if os.path.exists(temp_name):
-                os.remove(temp_name)
-        except OSError:
-            pass
+        if temp_name:
+            try:
+                if os.path.exists(temp_name):
+                    os.remove(temp_name)
+            except OSError:
+                pass
     return path
 
 
