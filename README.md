@@ -21,7 +21,7 @@ Spot: closed klines (including taker-buy quote volume), 24h ticker, 500-level or
 USD-M Futures: closed klines (including taker-buy quote volume), 500-level order book snapshot, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
 Optional: Top Trader account and position ratios with an API key.
 
-The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD calculated from closed 1M candles, OI, funding, positioning and depth context. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
+The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD calculated from closed 1M candles, OI, funding, positioning and depth context. Official CoinGlass Filled/Pulled events are a small, price-proximity confirmation layer, not standalone signals. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
 
 TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop. They are estimates, not guaranteed execution prices.
 

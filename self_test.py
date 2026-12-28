@@ -133,6 +133,23 @@ Imbalance · ±1%
         self.assertFalse(result["tab_found"])
         self.assertEqual(result["events"], [])
 
+    def test_coinglass_wall_events_support_and_conflict_scoring(self):
+        from signal_engine import _coinglass_wall_confirmation
+        payload = {
+            "available": True, "tab_found": True, "tab_selected": True,
+            "events": [{"event_type": "FILLED", "cells": [
+                "2026-12-28 10:15:00", "Filled", "Bid", "90,000", "$2.1M"
+            ], "row_text": "Filled Bid 90,000 $2.1M"}],
+        }
+        result = _coinglass_wall_confirmation({"coinglass_wall_events": payload}, "LONG", 90010)
+        self.assertEqual(result["points"], 4)
+        opposed = _coinglass_wall_confirmation({"coinglass_wall_events": payload}, "SHORT", 90010)
+        self.assertEqual(opposed["points"], -5)
+        far = _coinglass_wall_confirmation({"coinglass_wall_events": payload}, "LONG", 94000)
+        self.assertEqual(far["points"], 0)
+        unavailable = _coinglass_wall_confirmation({}, "LONG", 90000)
+        self.assertEqual(unavailable["points"], 0)
+
     def test_output_contains_both_sides_and_engine_version(self):
         result = analyze_market({"critical_ok": False, "spot_klines": {}, "futures_klines": {}, "flow": {}})
         self.assertIn("long", result)

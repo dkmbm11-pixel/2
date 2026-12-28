@@ -160,6 +160,60 @@ def _flow_direction(snapshot, direction):
     }
 
 
+
+def _coinglass_wall_confirmation(snapshot, direction, reference_price):
+    """Score only explicit CoinGlass events with a visible BTC price near the setup."""
+    payload = snapshot.get("coinglass_wall_events") or {}
+    if not (payload.get("available") and payload.get("tab_found") and payload.get("tab_selected")):
+        return {"points": 0, "matched": 0, "reasons": ["CoinGlass Wall Events chưa khả dụng; không tính điểm"]}
+    reference = _num(reference_price)
+    if reference is None or reference <= 0:
+        return {"points": 0, "matched": 0, "reasons": ["Không có giá setup để đối chiếu Wall Events"]}
+    supportive = []
+    adverse = []
+    for event in payload.get("events", []):
+        if not isinstance(event, dict):
+            continue
+        kind = str(event.get("event_type", "")).upper()
+        cells = event.get("cells") if isinstance(event.get("cells"), list) else []
+        row_text = str(event.get("row_text", ""))
+        text = " ".join([str(x) for x in cells] + [row_text]).lower()
+        side = "BID" if re.search(r"\\bbid\\b", text) else ("ASK" if re.search(r"\\bask\\b", text) else None)
+        if kind not in ("FILLED", "PULLED") or side is None:
+            continue
+        prices = []
+        for cell in cells:
+            raw = str(cell).strip().replace(",", "").replace("$", "")
+            if re.search(r"[KMB]\\b", raw, re.I):
+                continue
+            value = _num(raw)
+            if value is not None and reference * 0.80 <= value <= reference * 1.20:
+                prices.append(value)
+        if not prices:
+            continue
+        event_price = min(prices, key=lambda value: abs(value - reference))
+        if abs(event_price - reference) / reference > 0.0035:
+            continue
+        is_supportive = (
+            (direction == "LONG" and ((side == "BID" and kind == "FILLED") or (side == "ASK" and kind == "PULLED")))
+            or (direction == "SHORT" and ((side == "ASK" and kind == "FILLED") or (side == "BID" and kind == "PULLED")))
+        )
+        (supportive if is_supportive else adverse).append((kind, side, event_price))
+    if supportive and not adverse:
+        return {"points": 4, "matched": len(supportive),
+                "reasons": ["CoinGlass xác nhận thanh khoản cùng hướng: %s %s gần vùng setup" %
+                            (supportive[-1][0], supportive[-1][1])]}
+    if adverse and not supportive:
+        return {"points": -5, "matched": len(adverse),
+                "reasons": ["CoinGlass cảnh báo Wall Event ngược hướng: %s %s gần vùng setup" %
+                            (adverse[-1][0], adverse[-1][1])]}
+    if supportive and adverse:
+        return {"points": 0, "matched": len(supportive) + len(adverse),
+                "reasons": ["CoinGlass Wall Events gần vùng setup đang mâu thuẫn; không cộng điểm"]}
+    return {"points": 0, "matched": 0,
+            "reasons": ["Không có Filled/Pulled CoinGlass event đủ gần vùng setup; không tính điểm"]}
+
+
 def _score_direction(snapshot, direction, bias):
     five = snapshot.get("futures_klines", {}).get("5m", [])
     fifteen = snapshot.get("futures_klines", {}).get("15m", [])
@@ -302,7 +356,13 @@ def _score_direction(snapshot, direction, bias):
     )
     components["Order Book context"] = 5 if aligned_depth else 2
 
-    score = min(100, sum(components.values()))
+    wall_reference = (sweep.get("level") if sweep else
+                      (breakout.get("level") if breakout else entry))
+    wall_context = _coinglass_wall_confirmation(snapshot, direction, wall_reference)
+    components["CoinGlass Wall Events"] = wall_context["points"]
+    reasons.extend(wall_context["reasons"])
+
+    score = max(0, min(100, sum(components.values())))
     critical_ok = bool(snapshot.get("critical_ok"))
     flow_ok = flow_confirmed
     entry = one[-1]["close"]
