@@ -10,14 +10,14 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - Structural REST scan every 60 seconds, plus manual Refresh. Live ticks update the dashboard but do not bypass closed-candle Entry confirmation.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts when the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
-- Public endpoints work without an API key. An optional `BINANCE_API_KEY` enables Top Trader account/position ratio endpoints; it is not used for trading.
+- Core public market-data endpoints work without an API key. Binance's Top Trader Account Ratio and Top Trader Position Ratio endpoints specifically require the `X-MBX-APIKEY` header; set `BINANCE_API_KEY` only when these two optional datasets are needed. No request signature or trading permission is required, and the key is never used for trading.
 
 ## Inputs
 Spot: closed klines (including taker-buy quote volume), 24-hour ticker and order-book snapshot.
 
 USDⓈ-M Futures: closed klines (including taker-buy quote volume), order-book snapshot, current/history open interest, funding, mark/index price, taker buy/sell ratio and global long/short account ratio.
 
-Optional: Top Trader account and position ratios with a read-only Binance API key.
+Optional Top Trader data: Account Ratio and Position Ratio, fetched only when `BINANCE_API_KEY` is configured because Binance requires the `X-MBX-APIKEY` header for these two endpoints.
 
 The engine evaluates closed candles across 1D/4H/1H/15M/5M/1M, Spot/Futures taker delta and CVD, OI, funding, positioning and Binance depth context. Entry requires a structural setup, 1M confirmation, flow confirmation, complete critical data, minimum score and acceptable risk/reward. Otherwise it displays WAIT.
 
@@ -30,8 +30,8 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 
 Requires Python 3.11–3.14 64-bit with Tcl/Tk enabled. The launcher installs `websocket-client` from `requirements.txt` for the public Binance WebSocket streams. No browser is required.
 
-## Optional API key
-Set `BINANCE_API_KEY` in the Windows environment before launching. Use a market-data/read-only key only. Do not enable trading or withdrawal permissions. The application never persists the key.
+## Optional Top Trader API key
+To load Top Trader Account Ratio and Top Trader Position Ratio, set `BINANCE_API_KEY` in the Windows environment before launching. Binance requires the API key header for these two MARKET_DATA endpoints, but they do not require a signed request. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key. The application never persists the key.
 
 ## Validation
 Run: `python -m unittest self_test`

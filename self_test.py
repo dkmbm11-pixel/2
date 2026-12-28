@@ -2,6 +2,9 @@
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from market_data import BinanceMarketData
 
 from signal_engine import analyze_market, atr, ema
 from realtime_stream import (
@@ -177,6 +180,79 @@ class EngineTests(unittest.TestCase):
 
 
 
+
+class BinanceTopTraderApiTests(unittest.TestCase):
+    @staticmethod
+    def _mock_spot(path, params=None):
+        if path == "/api/v3/depth":
+            return {"bids": [["50000", "2"]], "asks": [["50001", "1"]]}
+        return {"lastPrice": "50000"}
+
+    @staticmethod
+    def _mock_futures(path, params=None, require_key=False):
+        if path == "/fapi/v1/depth":
+            return {"bids": [["50000", "2"]], "asks": [["50001", "1"]]}
+        if path == "/fapi/v1/openInterest":
+            return {"openInterest": "100"}
+        if path == "/futures/data/openInterestHist":
+            return [{"sumOpenInterest": "100"}, {"sumOpenInterest": "101"}]
+        if path == "/fapi/v1/premiumIndex":
+            return {
+                "lastFundingRate": "0.0001",
+                "markPrice": "50000",
+                "indexPrice": "49990",
+                "nextFundingTime": 0,
+            }
+        if path == "/futures/data/topLongShortAccountRatio":
+            return [{"longShortRatio": "1.2", "longAccount": "0.55", "shortAccount": "0.45"}]
+        if path == "/futures/data/topLongShortPositionRatio":
+            return [{"longShortRatio": "1.3", "longAccount": "0.57", "shortAccount": "0.43"}]
+        if path in (
+            "/fapi/v1/fundingRate",
+            "/futures/data/takerlongshortRatio",
+            "/futures/data/globalLongShortAccountRatio",
+        ):
+            return [{"fundingRate": "0.0001", "buySellRatio": "1.0", "longShortRatio": "1.0"}]
+        return []
+
+    def _fetch_with_mocked_apis(self, api_key=None):
+        collector = BinanceMarketData(api_key=api_key)
+        with (
+            patch.object(collector, "_candles", return_value=make_bars()),
+            patch.object(collector, "_spot", side_effect=self._mock_spot),
+            patch.object(collector, "_futures", side_effect=self._mock_futures) as futures_mock,
+        ):
+            snapshot = collector.fetch_snapshot()
+        paths = [call.args[0] for call in futures_mock.call_args_list]
+        calls = {
+            call.args[0]: call
+            for call in futures_mock.call_args_list
+            if call.args
+        }
+        return snapshot, paths, calls
+
+    def test_top_trader_endpoints_are_not_called_without_api_key(self):
+        snapshot, paths, _ = self._fetch_with_mocked_apis()
+        self.assertNotIn("/futures/data/topLongShortAccountRatio", paths)
+        self.assertNotIn("/futures/data/topLongShortPositionRatio", paths)
+        self.assertIsNone(snapshot["top_trader_account"])
+        self.assertIsNone(snapshot["top_trader_position"])
+        self.assertFalse(snapshot["api_key_configured"])
+
+    def test_both_top_trader_endpoints_are_loaded_with_api_key(self):
+        snapshot, paths, calls = self._fetch_with_mocked_apis(api_key="read-only-test-key")
+        account_path = "/futures/data/topLongShortAccountRatio"
+        position_path = "/futures/data/topLongShortPositionRatio"
+
+        self.assertIn(account_path, paths)
+        self.assertIn(position_path, paths)
+        self.assertTrue(calls[account_path].kwargs.get("require_key"))
+        self.assertTrue(calls[position_path].kwargs.get("require_key"))
+        self.assertEqual(snapshot["top_trader_account"]["longShortRatio"], "1.2")
+        self.assertEqual(snapshot["top_trader_position"]["longShortRatio"], "1.3")
+        self.assertTrue(snapshot["api_key_configured"])
+
+
 class UpdaterTests(unittest.TestCase):
     def test_updater_script_and_readme_markers_are_encoding_safe(self):
         root = Path(__file__).resolve().parent
@@ -195,6 +271,8 @@ class UpdaterTests(unittest.TestCase):
             "/market/stream",
             "/public/stream",
             "No SQLite, database, replay archive",
+            "Top Trader Account Ratio and Top Trader Position Ratio endpoints specifically require",
+            "X-MBX-APIKEY",
         ):
             self.assertIn(marker, readme)
 

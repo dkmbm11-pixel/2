@@ -405,7 +405,7 @@ class LiquidityHunterApp:
         lines = []
         lines.append("As of: " + utc_text(snapshot.get("as_of_ms")))
         lines.append("Required datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
-        lines.append("API key: " + ("configured (optional Top Trader)" if snapshot.get("api_key_configured") else "not set (public endpoints only)"))
+        lines.append("Top Trader data: " + ("API key configured" if snapshot.get("api_key_configured") else "API key not set; other public data remains active"))
         lines.append("Flow source: closed 1M Kline taker-buy quote volume")
         lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
             flow.get("spot", {}).get("sample_count_5m", 0),
@@ -423,12 +423,19 @@ class LiquidityHunterApp:
         lines.append("")
         lines.append("LATEST DECISION REASONS:")
         lines.extend("• " + item for item in signal.get("reasons", [])[:10])
-        if snapshot.get("top_trader_account"):
+        for title, key in (
+            ("Top Trader Account Ratio", "top_trader_account"),
+            ("Top Trader Position Ratio", "top_trader_position"),
+        ):
+            row = snapshot.get(key)
             lines.append("")
-            lines.append("Top Trader Account Ratio: available")
-        elif not snapshot.get("api_key_configured"):
-            lines.append("")
-            lines.append("Top Trader data: optional, requires Binance API key with read-only market data permission.")
+            if row:
+                ratio = fmt_num(row.get("longShortRatio"), 3, "x")
+                lines.append(title + ": available · L/S " + ratio)
+            elif snapshot.get("api_key_configured"):
+                lines.append(title + ": unavailable (check API warning)")
+            else:
+                lines.append(title + ": not loaded (Binance API key required)")
         self._write_data_text("\n".join(lines))
 
 

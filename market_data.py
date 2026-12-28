@@ -193,6 +193,10 @@ class BinanceMarketData:
             "taker_ratio": lambda: self._futures("/futures/data/takerlongshortRatio", {"symbol": SYMBOL, "period": "5m", "limit": 3}),
             "global_long_short": lambda: self._futures("/futures/data/globalLongShortAccountRatio", {"symbol": SYMBOL, "period": "5m", "limit": 3}),
         })
+        # Binance documents both Top Trader endpoints as requiring the
+        # X-MBX-APIKEY header (MARKET_DATA access; no request signature).
+        # They are optional, while the remaining public market data works
+        # without any API key.
         if self.api_key:
             jobs["top_trader_account"] = lambda: self._futures(
                 "/futures/data/topLongShortAccountRatio",
