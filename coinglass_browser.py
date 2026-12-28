@@ -398,22 +398,28 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
     let node = leaf;
     for (let depth = 0; node && depth < 7; depth++, node = node.parentElement) {
       const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
+      if (!text || text.length > 500) break;
+      const cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')];
+      const cls = typeof node.className === 'string' ? node.className : '';
+      const rowLike = node.tagName === 'TR' || node.getAttribute('role') === 'row' ||
+        /row|item/i.test(cls) || cells.length >= 2 ||
+        (timeLike.test(text) && /\b(bid|ask)\b/i.test(text) && text.length > 20);
+      if (rowLike && status.test(text)) { add(node); break; }
+    }
+  }
+
+  const rows = [];
+  const seen = new Set();
+  for (const node of candidates) {
+    if (!visible(node)) continue;
+    const text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim();
     if (!text || text.length > 500 || !status.test(text)) continue;
-    // Exclude the Placed/Pulled/Filled legend: a real event row must expose
-    // timestamp + Bid/Ask + a numeric detail separate from its timestamp.
-    if (!timeLike.test(text) || !/\b(bid|ask)\b/i.test(text)) continue;
-    const detail = text
-      .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\b/g, ' ')
-      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
-      .replace(/\b(placed|filled|pulled|bid|ask)\b/ig, ' ');
-    if (!/\d/.test(detail)) continue;
     // Keep the most specific row candidate, not its containing table/panel.
     if ([...node.querySelectorAll(rowSelectors)].some(child => {
       const childText = String(child.innerText || child.textContent || '').replace(/\s+/g,' ').trim();
       return childText && childText.length < text.length && status.test(childText);
     })) continue;
     if (seen.has(text)) continue;
-    seen.add(text);
     let cells = [...node.querySelectorAll('td,[role="cell"],[role="gridcell"],[class*="cell"]')]
       .map(cell => String(cell.innerText || cell.textContent || '').replace(/\s+/g,' ').trim())
       .filter(Boolean);
@@ -423,6 +429,17 @@ _WALL_EVENTS_READ_SCRIPT = r"""(()=> {
       ).filter(Boolean);
     }
     if (cells.length < 2) cells = text.split(/\s{2,}|\n/).map(x => x.trim()).filter(Boolean);
+
+    // Exclude the Placed/Pulled/Filled legend: real rows need a timestamp,
+    // Bid/Ask side, and numeric event detail outside the timestamp itself.
+    if (!timeLike.test(text) || !/\b(bid|ask)\b/i.test(text)) continue;
+    const detail = (cells.length ? cells.join(' ') : text)
+      .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\b/g, ' ')
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+      .replace(/\b(placed|filled|pulled|bid|ask)\b/ig, ' ');
+    if (!/\d/.test(detail)) continue;
+
+    seen.add(text);
     rows.push({text, cells:cells.slice(0,12)});
   }
 
