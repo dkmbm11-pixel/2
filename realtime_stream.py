@@ -16,6 +16,7 @@ SPOT_DEPTH_STREAM_URL = "wss://stream.binance.com:9443/stream?streams=btcusdt@de
 FUTURES_DEPTH_STREAM_URL = "wss://fstream.binance.com/public/stream?streams=btcusdt@depth@100ms"
 
 SPOT_DEPTH_SNAPSHOT_URL = "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=5000"
+SPOT_DEPTH_SNAPSHOT_FALLBACK_URL = "https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=5000"
 FUTURES_DEPTH_SNAPSHOT_URL = "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000"
 
 
@@ -231,17 +232,31 @@ class BinanceRealtimeStream:
                         target.pop(price, None)
 
     def _fetch_depth_snapshot(self, market):
-        url = SPOT_DEPTH_SNAPSHOT_URL if market == "spot" else FUTURES_DEPTH_SNAPSHOT_URL
-        request = Request(url, headers={"User-Agent": "BTC-Liquidity-Hunter-1.0"}, method="GET")
-        with urlopen(request, timeout=12) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        if not isinstance(payload, dict) or "lastUpdateId" not in payload:
-            raise ValueError("Invalid %s depth snapshot" % market)
-        bids = self._book_side(payload.get("bids", []))
-        asks = self._book_side(payload.get("asks", []))
-        if not bids or not asks:
-            raise ValueError("Empty %s depth snapshot" % market)
-        return int(payload["lastUpdateId"]), {"bids": bids, "asks": asks}
+        urls = (
+            (SPOT_DEPTH_SNAPSHOT_URL, SPOT_DEPTH_SNAPSHOT_FALLBACK_URL)
+            if market == "spot"
+            else (FUTURES_DEPTH_SNAPSHOT_URL,)
+        )
+        errors = []
+        for url in urls:
+            try:
+                request = Request(
+                    url,
+                    headers={"User-Agent": "BTC-Liquidity-Hunter-1.0"},
+                    method="GET",
+                )
+                with urlopen(request, timeout=12) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                if not isinstance(payload, dict) or "lastUpdateId" not in payload:
+                    raise ValueError("Invalid %s depth snapshot" % market)
+                bids = self._book_side(payload.get("bids", []))
+                asks = self._book_side(payload.get("asks", []))
+                if not bids or not asks:
+                    raise ValueError("Empty %s depth snapshot" % market)
+                return int(payload["lastUpdateId"]), {"bids": bids, "asks": asks}
+            except Exception as exc:
+                errors.append("%s: %s" % (url.split("/")[2], str(exc)[:180]))
+        raise RuntimeError("%s depth snapshot unavailable: %s" % (market, " | ".join(errors)))
 
     def _start_depth_sync(self, market, preserve_buffer=False):
         with self._lock:
