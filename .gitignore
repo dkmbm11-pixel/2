@@ -9,3 +9,6 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+
+# Encrypted local credentials (normally stored under %LOCALAPPDATA%)
+*.dpapi
