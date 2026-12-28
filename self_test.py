@@ -211,6 +211,28 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertFalse(state["depth_synced"])
         resync.assert_called_once_with("futures", preserve_buffer=True)
 
+    def test_futures_initial_depth_snapshot_bridge_accepts_binance_pu_boundary(self):
+        for first_id, final_id, previous_id in ((201, 202, 200), (199, 201, 198)):
+            stream = BinanceRealtimeStream()
+            state = stream._state["futures"]
+            state["connected_depth"] = True
+            event = decode_stream_message(
+                "futures",
+                '{"data":{"e":"depthUpdate","E":1001000,"U":%d,"u":%d,"pu":%d,'
+                '"b":[["50000","2"]],"a":[["50001","1"]]}}'
+                % (first_id, final_id, previous_id),
+            )
+            state["depth_buffer"].append(event)
+            state["depth_event"].set()
+            with patch.object(
+                stream, "_fetch_depth_snapshot",
+                return_value=(200, {"bids": {49999.0: 1.0}, "asks": {50002.0: 1.0}}),
+            ):
+                stream._sync_depth("futures")
+            self.assertTrue(state["depth_synced"])
+            self.assertEqual(state["depth_update_id"], final_id)
+            self.assertEqual(state["depth_levels"]["bids"][50000.0], 2.0)
+
     def test_depth_snapshot_is_ready_only_when_synced_fresh_and_covering_half_percent(self):
         stream = BinanceRealtimeStream()
         state = stream._state["spot"]
