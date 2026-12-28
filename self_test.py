@@ -26,8 +26,8 @@ class CredentialStoreTests(unittest.TestCase):
             path = Path(temp_dir) / "binance_api_key.dpapi"
             with (
                 patch.object(credential_store, "credential_file_path", return_value=path),
-                patch.object(credential_store, "_protect", side_effect=lambda value: b"DPAPI:" + value),
-                patch.object(credential_store, "_unprotect", side_effect=lambda value: value.removeprefix(b"DPAPI:")),
+                patch.object(credential_store, "_protect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
+                patch.object(credential_store, "_unprotect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
             ):
                 credential_store.save_api_key("test-secret-api-key")
                 self.assertTrue(path.exists())
@@ -39,8 +39,8 @@ class CredentialStoreTests(unittest.TestCase):
             path = Path(temp_dir) / "binance_api_key.dpapi"
             with (
                 patch.object(credential_store, "credential_file_path", return_value=path),
-                patch.object(credential_store, "_protect", side_effect=lambda value: b"DPAPI:" + value),
-                patch.object(credential_store, "_unprotect", side_effect=lambda value: value.removeprefix(b"DPAPI:")),
+                patch.object(credential_store, "_protect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
+                patch.object(credential_store, "_unprotect", side_effect=lambda value: bytes(byte ^ 0xA5 for byte in value)),
             ):
                 credential_store.save_api_key("test-secret-api-key")
                 credential_store.delete_api_key()
@@ -579,7 +579,7 @@ class UpdaterTests(unittest.TestCase):
             "/market/stream",
             "/public/stream",
             "No SQLite, database, replay archive",
-            "Top Trader Account Ratio and Top Trader Position Ratio endpoints specifically require",
+            "Top Trader Account Ratio and Position Ratio requests use the API key header",
             "X-MBX-APIKEY",
         ):
             self.assertIn(marker, readme)
