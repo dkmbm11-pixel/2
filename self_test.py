@@ -2,9 +2,11 @@
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
 import unittest
 import time
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import credential_store
 from market_data import BinanceMarketData
 
 from signal_engine import (
@@ -16,6 +18,34 @@ from realtime_stream import (
     FUTURES_TRADE_STREAM_URL, FUTURES_BOOK_STREAM_URL,
     SPOT_DEPTH_STREAM_URL, FUTURES_DEPTH_STREAM_URL,
 )
+
+
+class CredentialStoreTests(unittest.TestCase):
+    def test_api_key_is_saved_encrypted_and_loaded(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "binance_api_key.dpapi"
+            with (
+                patch.object(credential_store, "credential_file_path", return_value=path),
+                patch.object(credential_store, "_protect", side_effect=lambda value: b"DPAPI:" + value),
+                patch.object(credential_store, "_unprotect", side_effect=lambda value: value.removeprefix(b"DPAPI:")),
+            ):
+                credential_store.save_api_key("test-secret-api-key")
+                self.assertTrue(path.exists())
+                self.assertNotIn(b"test-secret-api-key", path.read_bytes())
+                self.assertEqual(credential_store.load_api_key(), "test-secret-api-key")
+
+    def test_api_key_delete_removes_encrypted_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "binance_api_key.dpapi"
+            with (
+                patch.object(credential_store, "credential_file_path", return_value=path),
+                patch.object(credential_store, "_protect", side_effect=lambda value: b"DPAPI:" + value),
+                patch.object(credential_store, "_unprotect", side_effect=lambda value: value.removeprefix(b"DPAPI:")),
+            ):
+                credential_store.save_api_key("test-secret-api-key")
+                credential_store.delete_api_key()
+                self.assertFalse(path.exists())
+                self.assertEqual(credential_store.load_api_key(), "")
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -582,16 +612,23 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("depth@100ms", stream)
         self.assertIn("data_quality", app)
 
-    def test_app_contains_masked_runtime_api_key_controls(self):
+    def test_app_persists_api_key_with_windows_dpapi(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        store = (root / "credential_store.py").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8").lower()
         self.assertIn("BINANCE API KEY", app)
         self.assertIn('show="*"', app)
         self.assertIn("def _apply_api_key", app)
         self.assertIn("def _clear_api_key", app)
-        self.assertIn("set_api_key(key)", app)
-        self.assertIn("held in ram only", readme)
+        self.assertIn("save_api_key(key)", app)
+        self.assertIn("load_api_key()", app)
+        self.assertIn("delete_api_key()", app)
+        self.assertIn("CryptProtectData", store)
+        self.assertIn("CryptUnprotectData", store)
+        self.assertIn("binance_api_key.dpapi", store)
+        self.assertIn("dpapi", readme)
+        self.assertIn("localappdata", readme)
 
     def test_desktop_app_has_no_coinglass_ui_or_browser_launcher(self):
         root = Path(__file__).resolve().parent
