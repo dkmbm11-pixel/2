@@ -131,7 +131,7 @@ class LiquidityHunterApp:
             ("spot_delta", "SPOT DELTA 5M"), ("futures_delta", "FUTURES DELTA 5M"),
             ("oi", "OPEN INTEREST"), ("funding", "FUNDING RATE"),
             ("long_short", "GLOBAL LONG/SHORT"), ("book", "BINANCE DEPTH IMBALANCE"),
-            ("cg_imbalance", "COINGLASS IMBALANCE ±1%"),
+            ("cg_imbalance", "COINGLASS IMBALANCE ±0.5%"),
         ]
         for index, (key, label) in enumerate(metric_names):
             r, c = divmod(index, 3)
@@ -356,9 +356,9 @@ class LiquidityHunterApp:
         lines.append("Visible metrics: " + ("available" if cg.get("available") else "not available"))
         if cg.get("available"):
             lines.append("CoinGlass price: " + fmt_price(cg.get("last_price")))
-            lines.append("Bid depth ±1%: " + fmt_num(cg.get("bid_depth"), 2, " USD"))
-            lines.append("Ask depth ±1%: " + fmt_num(cg.get("ask_depth"), 2, " USD"))
-            lines.append("Orderbook imbalance: " + fmt_num(cg.get("imbalance_pct"), 2, "%"))
+            lines.append("Bid depth ±0.5%: " + fmt_num(cg.get("bid_depth"), 2, " USD"))
+            lines.append("Ask depth ±0.5%: " + fmt_num(cg.get("ask_depth"), 2, " USD"))
+            lines.append("Orderbook imbalance ±0.5%: " + fmt_num(cg.get("imbalance_pct"), 2, "%"))
             lines.append("Largest bid wall: price " + fmt_price(cg.get("largest_bid_wall_price")) + " · size " + fmt_num(cg.get("largest_bid_wall_size"), 2, " USD"))
             lines.append("Largest ask wall: price " + fmt_price(cg.get("largest_ask_wall_price")) + " · size " + fmt_num(cg.get("largest_ask_wall_size"), 2, " USD"))
         lines.append("WebSocket frames observed: %s · connections: %s" % (cg.get("websocket_frame_count", 0), cg.get("websocket_connections", 0)))

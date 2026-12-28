@@ -14,7 +14,7 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
 
 ## Inputs
-CoinGlass BTC Orderbook page (Binance Perp by default): last price, bid/ask depth within ±1%, orderbook imbalance and visible largest bid/ask wall cards. These are context only until raw stream and wall-event parsing are verified.
+CoinGlass BTC Orderbook page (Binance Perp by default): last price, bid/ask depth within ±0.5%, orderbook imbalance and visible largest bid/ask wall cards. These are context only until raw stream and wall-event parsing are verified.
 
 Spot: closed klines (including taker-buy quote volume), 24h ticker, order book.
 USD-M Futures: closed klines (including taker-buy quote volume), order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.

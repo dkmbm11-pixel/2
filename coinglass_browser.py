@@ -60,9 +60,24 @@ def parse_visible_summary(body_text):
         return []
 
     last_price = adjacent("Last price", 3)
-    bid_depth = adjacent("Bid depth", 3)
-    ask_depth = adjacent("Ask depth", 3)
-    imbalance = adjacent("Imbalance", 3)
+
+    # Accept only the selected 0.5% depth/imbalance range.
+    def adjacent_range(label, range_pattern, max_lines=3):
+        for index, line in enumerate(lines):
+            if label.casefold() in line.casefold() and re.search(range_pattern, line, re.I):
+                values = []
+                for candidate in lines[index + 1:index + 1 + max_lines]:
+                    value = _number_from_text(candidate)
+                    if value is not None:
+                        values.append(value)
+                        if len(values) == 2:
+                            break
+                return values
+        return []
+
+    bid_depth = adjacent_range("Bid depth", r"0\s*\.\s*5\s*%")
+    ask_depth = adjacent_range("Ask depth", r"0\s*\.\s*5\s*%")
+    imbalance = adjacent_range("Imbalance", r"(?:±|\+/-)\s*0\s*\.\s*5\s*%")
     bid_wall = adjacent("Largest bid wall", 4)
     ask_wall = adjacent("Largest ask wall", 4)
     result = {

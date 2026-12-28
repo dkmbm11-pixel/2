@@ -54,7 +54,7 @@ class EngineTests(unittest.TestCase):
         self.assertNotEqual(result["decision"], "ENTRY READY")
 
     def test_coinglass_visible_summary_extracts_metrics(self):
-        body = """BTC Orderbook Heatmap\nLast price · Binance Perp\n91,234.50\n+0.15%\nBid depth · 1% below\n$123.4M\nAsk depth · 1% above\n$98.2M\nImbalance · ±1%\n-11.4%\nLargest bid wall\n90,800\n$25.0M\nLargest ask wall\n92,100\n$30.5M"""
+        body = """BTC Orderbook Heatmap\nLast price · Binance Perp\n91,234.50\n+0.15%\nBid depth · 0.5% below\n$123.4M\nAsk depth · 0.5% above\n$98.2M\nImbalance · ±0.5%\n-11.4%\nLargest bid wall\n90,800\n$25.0M\nLargest ask wall\n92,100\n$30.5M"""
         result = parse_visible_summary(body)
         self.assertTrue(result["available"])
         self.assertEqual(result["last_price"], 91234.5)
@@ -63,6 +63,21 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result["imbalance_pct"], -11.4)
         self.assertEqual(result["largest_bid_wall_price"], 90800.0)
         self.assertEqual(result["largest_ask_wall_size"], 30500000.0)
+
+    def test_coinglass_rejects_one_percent_when_half_percent_requested(self):
+        body = """BTC Orderbook Heatmap
+Last price · Binance Perp
+91,234.50
+Bid depth · 1% below
+$123.4M
+Ask depth · 1% above
+$98.2M
+Imbalance · ±1%
+-11.4%"""
+        result = parse_visible_summary(body)
+        self.assertFalse(result["available"])
+        self.assertIsNone(result["bid_depth"])
+        self.assertIsNone(result["imbalance_pct"])
 
     def test_coinglass_loading_page_does_not_invent_values(self):
         result = parse_visible_summary("BTC Orderbook Heatmap\\nConnecting\\nLoading…")

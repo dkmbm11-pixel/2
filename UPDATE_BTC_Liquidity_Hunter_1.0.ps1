@@ -5,7 +5,7 @@ $ProgressPreference='SilentlyContinue'
 $root=(Get-Location).Path
 $repo='dkmbm11-pixel/2'
 $files=@(
-  @{Name='CoinGlass browser feed';File='coinglass_browser.py';Markers=@('class CoinGlassBrowserFeed','COINGLASS_URL =','def parse_visible_summary')},
+  @{Name='CoinGlass browser feed';File='coinglass_browser.py';Markers=@('class CoinGlassBrowserFeed','COINGLASS_URL =','def parse_visible_summary','adjacent_range(label, range_pattern')},
   @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
   @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from coinglass_browser import CoinGlassBrowserFeed','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
