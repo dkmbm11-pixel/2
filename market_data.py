@@ -135,15 +135,27 @@ class BinanceMarketData:
         asks = payload.get("asks", []) if isinstance(payload, dict) else []
         if not bids or not asks:
             raise MarketDataError("Order book returned no bid/ask levels")
-        best_bid = _number(bids[0][0])
-        best_ask = _number(asks[0][0])
-        if not best_bid or not best_ask or best_ask <= best_bid:
+        bid_levels = []
+        ask_levels = []
+        for source, target in ((bids, bid_levels), (asks, ask_levels)):
+            for level in source:
+                if not isinstance(level, (list, tuple)) or len(level) < 2:
+                    continue
+                price = _number(level[0])
+                quantity = _number(level[1])
+                if price and quantity and price > 0 and quantity > 0:
+                    target.append({"price": price, "quantity": quantity})
+        if not bid_levels or not ask_levels:
+            raise MarketDataError("Order book contains no valid bid/ask levels")
+        best_bid = bid_levels[0]["price"]
+        best_ask = ask_levels[0]["price"]
+        if best_ask <= best_bid:
             raise MarketDataError("Invalid order book spread")
         mid = (best_bid + best_ask) / 2.0
         lower = mid * 0.995
         upper = mid * 1.005
-        bid_qty = sum(_number(level[1], 0.0) for level in bids if _number(level[0], 0.0) >= lower)
-        ask_qty = sum(_number(level[1], 0.0) for level in asks if _number(level[0], 0.0) <= upper)
+        bid_qty = sum(level["quantity"] for level in bid_levels if level["price"] >= lower)
+        ask_qty = sum(level["quantity"] for level in ask_levels if level["price"] <= upper)
         total = bid_qty + ask_qty
         return {
             "best_bid": best_bid,
@@ -153,6 +165,7 @@ class BinanceMarketData:
             "bid_qty_0_5pct": bid_qty,
             "ask_qty_0_5pct": ask_qty,
             "imbalance": (bid_qty - ask_qty) / total if total else 0.0,
+            "levels": {"bids": bid_levels, "asks": ask_levels},
         }
 
     @staticmethod
@@ -171,8 +184,8 @@ class BinanceMarketData:
                 )
         jobs.update({
             "ticker_24h": lambda: self._spot("/api/v3/ticker/24hr", {"symbol": SYMBOL}),
-            "depth_spot": lambda: self._depth_summary(self._spot("/api/v3/depth", {"symbol": SYMBOL, "limit": 100})),
-            "depth_futures": lambda: self._depth_summary(self._futures("/fapi/v1/depth", {"symbol": SYMBOL, "limit": 100})),
+            "depth_spot": lambda: self._depth_summary(self._spot("/api/v3/depth", {"symbol": SYMBOL, "limit": 500})),
+            "depth_futures": lambda: self._depth_summary(self._futures("/fapi/v1/depth", {"symbol": SYMBOL, "limit": 500})),
             "open_interest": lambda: self._futures("/fapi/v1/openInterest", {"symbol": SYMBOL}),
             "open_interest_hist": lambda: self._futures("/futures/data/openInterestHist", {"symbol": SYMBOL, "period": "5m", "limit": 6}),
             "premium_index": lambda: self._futures("/fapi/v1/premiumIndex", {"symbol": SYMBOL}),

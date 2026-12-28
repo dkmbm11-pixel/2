@@ -5,19 +5,19 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 ## Scope
 - The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
 - CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools.
-- No raw order-book WebSocket decoder, price-level archive, or Filled/Pulled wall-event decoder is claimed in this version; CoinGlass is context-only and does not change entry scoring.
+- Binance Wall Events are derived from consecutive top-500-level Spot/Futures REST depth snapshots held in RAM: appeared, increased, reduced, disappeared, moved and reloaded. The sampling interval is the scan interval, normally about 60 seconds. A disappeared wall is not labelled Filled or Pulled. CoinGlass raw Wall Filled/Pulled WebSocket events remain undecoded.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
-- Binance snapshots, CoinGlass page metrics and short rolling Spot/Futures flow buffers stay in RAM only. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
+- Binance snapshots, raw top-500 depth levels, derived Wall Events, CoinGlass page metrics and short rolling Spot/Futures flow buffers stay in RAM only. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
 - Automatic scan every 60 seconds, plus a manual Refresh button.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts as soon as the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
 - Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
 
 ## Inputs
-CoinGlass BTC Orderbook page (Binance Perp by default): last price, bid/ask depth within ±0.5%, orderbook imbalance and visible largest bid/ask wall cards. These are context only until raw stream and wall-event parsing are verified.
+CoinGlass BTC Orderbook page (Binance Perp by default): last price, bid/ask depth within ±0.5%, orderbook imbalance and visible largest bid/ask wall cards. CoinGlass visible values are context only. Binance Wall Events are a separate snapshot-comparison layer and are not scored or used as Entry triggers.
 
-Spot: closed klines (including taker-buy quote volume), 24h ticker, order book.
-USD-M Futures: closed klines (including taker-buy quote volume), order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
+Spot: closed klines (including taker-buy quote volume), 24h ticker, 500-level order book snapshot.
+USD-M Futures: closed klines (including taker-buy quote volume), 500-level order book snapshot, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
 Optional: Top Trader account and position ratios with an API key.
 
 The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD calculated from closed 1M candles, OI, funding, positioning and depth context. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
@@ -38,6 +38,6 @@ Set BINANCE_API_KEY in the Windows environment before launching. Use a market-da
 ## Validation
 Run: python -m unittest self_test
 
-CoinGlass browser access is verified on the user's Windows machine at runtime. Until the page's raw book and Filled/Pulled events are explicitly decoded and tested, visible CoinGlass values do not influence ENTRY READY decisions.
+CoinGlass browser access is verified on the user's Windows machine at runtime. Binance Wall Events are observational changes between REST snapshots and do not influence ENTRY READY decisions. CoinGlass raw order-book and Filled/Pulled events have not been decoded; visible CoinGlass values remain context-only.
 
 The app is a research/signal tool, not investment advice or an automated execution system.

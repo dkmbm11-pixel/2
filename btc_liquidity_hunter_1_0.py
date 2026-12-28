@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from market_data import BinanceMarketData
 from coinglass_browser import CoinGlassBrowserFeed
+from wall_events import WallEventMonitor
 from signal_engine import analyze_market
 
 
@@ -58,6 +59,7 @@ class LiquidityHunterApp:
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
         self.coinglass = CoinGlassBrowserFeed()
+        self.wall_monitor = WallEventMonitor()
         self.scan_running = False
         self.refresh_queued = False
         self.auto_scan = tk.BooleanVar(value=True)
@@ -219,6 +221,7 @@ class LiquidityHunterApp:
             snapshot = self.market_data.fetch_snapshot()
             # CoinGlass is optional context: Binance scans remain usable if the browser is unavailable.
             snapshot["coinglass"] = self.coinglass.snapshot()
+            snapshot["wall_events"] = self.wall_monitor.update(snapshot.get("depth", {}), snapshot.get("as_of_ms"))
             analysis = analyze_market(snapshot)
         except Exception as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
@@ -362,8 +365,38 @@ class LiquidityHunterApp:
             lines.append("Largest bid wall: price " + fmt_price(cg.get("largest_bid_wall_price")) + " · size " + fmt_num(cg.get("largest_bid_wall_size"), 2, " USD"))
             lines.append("Largest ask wall: price " + fmt_price(cg.get("largest_ask_wall_price")) + " · size " + fmt_num(cg.get("largest_ask_wall_size"), 2, " USD"))
         lines.append("WebSocket frames observed: %s · connections: %s" % (cg.get("websocket_frame_count", 0), cg.get("websocket_connections", 0)))
-        lines.append("Use: context only; not scored and not an Entry trigger.")
-        lines.append("Limit: current UI summary only; raw book levels and Filled/Pulled wall events are not decoded yet.")
+        lines.append("Use: CoinGlass visible summary is context only; not scored and not an Entry trigger.")
+        lines.append("Limit: CoinGlass raw Wall Filled/Pulled stream is not decoded.")
+        walls = snapshot.get("wall_events", {})
+        lines.append("")
+        lines.append("BINANCE WALL EVENTS (RAM-ONLY SNAPSHOT COMPARISON):")
+        lines.append("Status: " + ("baseline ready" if walls.get("baseline_ready") else "waiting for first valid order-book baseline"))
+        lines.append("Source: " + str(walls.get("source", "not available")))
+        tracked = walls.get("tracked_wall_count", {})
+        lines.append("Tracked candidates: Spot BID %s / ASK %s · Futures BID %s / ASK %s" % (
+            tracked.get("spot_bid", 0), tracked.get("spot_ask", 0),
+            tracked.get("futures_bid", 0), tracked.get("futures_ask", 0),
+        ))
+        fresh_events = walls.get("new_events", [])
+        if fresh_events:
+            lines.append("New events this scan:")
+            for event in fresh_events[:12]:
+                event_text = "%s · %s %s · %s · %s USD" % (
+                    utc_text(event.get("timestamp_ms")),
+                    str(event.get("market", "")).upper(), event.get("side", ""),
+                    event.get("event_type", ""),
+                    fmt_num(event.get("notional_usdt"), 0),
+                )
+                if event.get("change_pct") is not None:
+                    event_text += " · Δ " + fmt_num(event.get("change_pct"), 1, "%")
+                if event.get("previous_price") is not None:
+                    event_text += " · from " + fmt_price(event.get("previous_price"))
+                event_text += " · @ " + fmt_price(event.get("price"))
+                lines.append(event_text)
+        else:
+            lines.append("New events this scan: none (or baseline is still initializing).")
+        lines.append("Sampling: " + str(walls.get("interval_note", "—")))
+        lines.append("Important: WALL_DISAPPEARED is not proof of Filled or Pulled; these are changes between REST snapshots.")
         if cg.get("error"):
             lines.append("CoinGlass status: " + str(cg.get("error"))[:220])
         lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
