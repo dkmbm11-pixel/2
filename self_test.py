@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
 import unittest
+from pathlib import Path
 
 from signal_engine import analyze_market, atr, ema
 from realtime_stream import (
@@ -173,6 +174,29 @@ class EngineTests(unittest.TestCase):
         self.assertIn("long", result)
         self.assertIn("short", result)
         self.assertEqual(result["engine_version"], "1.0.0")
+
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_updater_script_and_readme_markers_are_encoding_safe(self):
+        root = Path(__file__).resolve().parent
+        updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        readme = (root / "README.md").read_text(encoding="utf-8")
+
+        self.assertTrue(updater.isascii(), "PowerShell updater must remain ASCII-only for Windows PowerShell 5")
+        readme_marker_line = next(
+            (line for line in updater.splitlines() if "@{Name='README';File='README.md';" in line),
+            None,
+        )
+        self.assertIsNotNone(readme_marker_line)
+        for marker in (
+            "No CoinGlass, browser automation, Chrome/CDP integration",
+            "Futures uses separate public routes",
+            "/market/stream",
+            "/public/stream",
+            "No SQLite, database, replay archive",
+        ):
+            self.assertIn(marker, readme)
 
 
 if __name__ == "__main__":

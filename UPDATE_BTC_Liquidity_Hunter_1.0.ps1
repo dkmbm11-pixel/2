@@ -11,7 +11,7 @@ $files=@(
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
   @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from market_data import BinanceMarketData','from realtime_stream import BinanceRealtimeStream','def _realtime_tick(self)','def _scan_worker(self, source)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
   @{Name='Offline self-test';File='self_test.py';Markers=@('class RealtimeStreamTests','test_trade_delta_sign_uses_aggressor_side','class EngineTests','test_incomplete_snapshot_never_emits_entry','test_score_components_only_use_internal_market_inputs','test_output_contains_both_sides_and_engine_version')},
-  @{Name='README';File='README.md';Markers=@('No CoinGlass, browser automation, Chrome/CDP integration','USDⓈ-M Futures uses separate public routes','No SQLite, database, replay archive')},
+  @{Name='README';File='README.md';Markers=@('No CoinGlass, browser automation, Chrome/CDP integration','Futures uses separate public routes','/market/stream','/public/stream','No SQLite, database, replay archive')},
   @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','import realtime_stream','Binance realtime stream OK')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
   @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','Binance realtime WebSocket stream','realtime_stream.py','wall_events.py')}
