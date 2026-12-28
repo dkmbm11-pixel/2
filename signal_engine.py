@@ -230,7 +230,8 @@ def _derivatives_trend(snapshot, direction, setup):
     oi = snapshot.get("open_interest") or {}
     taker = snapshot.get("taker_ratio") or {}
     global_ratio = snapshot.get("global_long_short") or {}
-    top = snapshot.get("top_trader_position") or snapshot.get("top_trader_account") or {}
+    top_position = snapshot.get("top_trader_position") or {}
+    top_account = snapshot.get("top_trader_account") or {}
     reasons = []
     score = 0
 
@@ -248,8 +249,24 @@ def _derivatives_trend(snapshot, direction, setup):
             or (taker_1h is not None and taker_1h < 0)
         )
     if taker_aligned:
-        score += 3
+        score += 2
         reasons.append("Taker Ratio xu hướng 15M/1H đồng thuận")
+
+    global_now = _num(global_ratio.get("longShortRatio"))
+    global_15m = _num(global_ratio.get("change_15m_pct"))
+    global_1h = _num(global_ratio.get("change_1h_pct"))
+    global_aligned = global_now is not None and (
+        (direction == "LONG" and global_now > 1.0
+         and ((global_15m is not None and global_15m > 0)
+              or (global_1h is not None and global_1h > 0)))
+        or
+        (direction == "SHORT" and global_now < 1.0
+         and ((global_15m is not None and global_15m < 0)
+              or (global_1h is not None and global_1h < 0)))
+    )
+    if global_aligned:
+        score += 1
+        reasons.append("Global Long/Short xu hướng 15M/1H đồng thuận")
 
     oi5 = _num(oi.get("change_5m_pct"))
     oi15 = _num(oi.get("change_15m_pct"))
@@ -264,25 +281,33 @@ def _derivatives_trend(snapshot, direction, setup):
         score += 3
         reasons.append("OI 5M/15M/1H xác nhận hoạt động vị thế")
     
-    top_now = _num(top.get("longShortRatio"))
-    top_15m = _num(top.get("change_15m_pct"))
-    top_1h = _num(top.get("change_1h_pct"))
-    if direction == "LONG":
-        top_aligned = top_now is not None and top_now > 1.0 and (
-            (top_15m is not None and top_15m > 0)
-            or (top_1h is not None and top_1h > 0)
+    def top_trader_aligned(row):
+        ratio_now = _num(row.get("longShortRatio"))
+        ratio_15m = _num(row.get("change_15m_pct"))
+        ratio_1h = _num(row.get("change_1h_pct"))
+        if direction == "LONG":
+            return ratio_now is not None and ratio_now > 1.0 and (
+                (ratio_15m is not None and ratio_15m > 0)
+                or (ratio_1h is not None and ratio_1h > 0)
+            )
+        return ratio_now is not None and ratio_now < 1.0 and (
+            (ratio_15m is not None and ratio_15m < 0)
+            or (ratio_1h is not None and ratio_1h < 0)
         )
-    else:
-        top_aligned = top_now is not None and top_now < 1.0 and (
-            (top_15m is not None and top_15m < 0)
-            or (top_1h is not None and top_1h < 0)
-        )
-    if top_aligned:
+
+    top_position_aligned = top_trader_aligned(top_position)
+    top_account_aligned = top_trader_aligned(top_account)
+    top_aligned = top_position_aligned or top_account_aligned
+    if top_position_aligned:
         score += 2
-        reasons.append("Top Trader Account/Position xu hướng 15M/1H đồng thuận")
+        reasons.append("Top Trader Position Ratio xu hướng 15M/1H đồng thuận")
+    if top_account_aligned:
+        score += 1
+        reasons.append("Top Trader Account Ratio xu hướng 15M/1H đồng thuận")
 
     funding = snapshot.get("funding") or {}
     funding_change = _num(funding.get("change_since_previous"))
+    funding_change_3 = _num(funding.get("change_3_observations"))
     funding_rate = _num(funding.get("rate"))
     funding_shift_against = (
         direction == "LONG" and funding_rate is not None and funding_rate > 0
@@ -291,13 +316,21 @@ def _derivatives_trend(snapshot, direction, setup):
         direction == "SHORT" and funding_rate is not None and funding_rate < 0
         and funding_change is not None and funding_change < 0
     )
-    if funding_shift_against:
+    funding_trend_against = (
+        direction == "LONG" and funding_change_3 is not None and funding_change_3 > 0
+        or direction == "SHORT" and funding_change_3 is not None and funding_change_3 < 0
+    )
+    if funding_shift_against or funding_trend_against:
         score = max(0, score - 1)
-        reasons.append("Funding đang dịch chuyển theo hướng crowding bất lợi")
+        reasons.append("Funding qua các kỳ công bố đang dịch chuyển bất lợi cho hướng giao dịch")
 
     return {"score": min(8, score), "reasons": reasons,
             "taker_aligned": taker_aligned, "oi_aligned": oi_aligned,
-            "top_trader_aligned": top_aligned}
+            "global_aligned": global_aligned,
+            "top_trader_aligned": top_aligned,
+            "top_account_aligned": top_account_aligned,
+            "top_position_aligned": top_position_aligned,
+            "funding_trend_observations": funding_change_3}
 
 
 
