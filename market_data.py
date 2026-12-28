@@ -321,12 +321,22 @@ class BinanceMarketData:
         top_account = enrich_ratio_series(top_account_rows, "longShortRatio")
         top_position = enrich_ratio_series(top_position_rows, "longShortRatio")
 
+        funding_rows = sorted(
+            funding_rows,
+            key=lambda row: _number(row.get("fundingTime"), 0.0),
+        )
         funding_change_last = None
+        funding_change_3_observations = None
         if len(funding_rows) >= 2:
             previous_rate = _number(funding_rows[-2].get("fundingRate"))
             latest_rate = _number(funding_rows[-1].get("fundingRate"))
             if previous_rate is not None and latest_rate is not None:
                 funding_change_last = latest_rate - previous_rate
+        if len(funding_rows) >= 4:
+            base_rate = _number(funding_rows[-4].get("fundingRate"))
+            latest_rate = _number(funding_rows[-1].get("fundingRate"))
+            if base_rate is not None and latest_rate is not None:
+                funding_change_3_observations = latest_rate - base_rate
 
         required_minimums = {
             "spot_1d": 55, "spot_4h": 55, "spot_1h": 24,
@@ -340,8 +350,7 @@ class BinanceMarketData:
         for name in (
             "spot_1d", "spot_4h", "spot_1h", "spot_15m", "spot_5m", "spot_1m",
             "futures_4h", "futures_1h", "futures_15m", "futures_5m", "futures_1m",
-            "ticker_24h", "depth_spot", "depth_futures", "open_interest",
-            "open_interest_hist", "premium_index", "funding_history",
+            "open_interest", "open_interest_hist", "premium_index", "funding_history",
             "taker_ratio", "global_long_short",
         ):
             value = values.get(name)
@@ -404,15 +413,22 @@ class BinanceMarketData:
             "checked_at_ms": completed_ms,
         }
         optional_missing = []
+        if not values.get("ticker_24h"):
+            optional_missing.append("ticker_24h: unavailable")
+        if not values.get("depth_spot"):
+            optional_missing.append("depth_spot: REST snapshot unavailable; websocket depth must be synced")
+        if not values.get("depth_futures"):
+            optional_missing.append("depth_futures: REST snapshot unavailable; websocket depth must be synced")
         if not self.api_key:
             optional_missing.extend([
                 "top_trader_account: API key not configured",
                 "top_trader_position: API key not configured",
             ])
-        elif not top_account:
-            optional_missing.append("top_trader_account: unavailable")
-        elif not top_position:
-            optional_missing.append("top_trader_position: unavailable")
+        else:
+            if not top_account:
+                optional_missing.append("top_trader_account: unavailable")
+            if not top_position:
+                optional_missing.append("top_trader_position: unavailable")
 
         return {
             "symbol": SYMBOL,
@@ -439,6 +455,8 @@ class BinanceMarketData:
                 "next_funding_time": premium.get("nextFundingTime") if isinstance(premium, dict) else None,
                 "history": funding_rows,
                 "change_since_previous": funding_change_last,
+                "change_3_observations": funding_change_3_observations,
+                "history_count": len(funding_rows),
             },
             "taker_ratio": taker_latest,
             "global_long_short": global_ls,
