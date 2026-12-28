@@ -649,7 +649,7 @@ class CoinGlassBrowserFeed:
                 # when the site does not expose aria-selected or an active CSS class.
                 selected = bool(read_value.get("tab_selected") or
                                 click_value.get("selected_hint") or
-                                (click_value.get("clicked") and rows))
+                                click_value.get("clicked"))
                 payload = {
                     "tab_found": True,
                     "tab_selected": selected,

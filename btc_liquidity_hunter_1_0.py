@@ -568,6 +568,12 @@ class LiquidityHunterApp:
             status = "ĐÃ CHỌN TAB · DOM CHƯA TRẢ VỀ DÒNG EVENT"
         else:
             status = "COINGLASS LIVE · %d EVENT HIỂN THỊ · RAM ONLY" % len(events)
+        debug = payload.get("debug") if isinstance(payload.get("debug"), dict) else {}
+        if debug:
+            status += " · ROWS=%s · CLICK=%s" % (
+                debug.get("row_candidate_count", 0),
+                "YES" if debug.get("clicked") else "NO",
+            )
         if payload.get("error"):
             status += " · " + str(payload.get("error"))[:100]
         self.cg_wall_status_var.set(status)
