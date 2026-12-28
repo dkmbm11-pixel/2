@@ -7,15 +7,14 @@ $repo='dkmbm11-pixel/2'
 $files=@(
   @{Name='Binance realtime WebSocket stream';File='realtime_stream.py';Markers=@('class BinanceRealtimeStream','SPOT_STREAM_URL','def decode_stream_message')},
   @{Name='Runtime dependencies';File='requirements.txt';Markers=@('websocket-client>=1.8','<2.0')},
-  @{Name='CoinGlass browser feed';File='coinglass_browser.py';Markers=@('class CoinGlassBrowserFeed','COINGLASS_URL =','def parse_visible_summary','def parse_visible_wall_events','def wall_events_snapshot(self)','_WALL_EVENTS_READ_SCRIPT')},
   @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
-  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from coinglass_browser import CoinGlassBrowserFeed','from realtime_stream import BinanceRealtimeStream','def _realtime_tick(self)','self.cg_wall_tree = ttk.Treeview','def _render_coinglass_wall_events(self, payload)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
-  @{Name='Offline self-test';File='self_test.py';Markers=@('class RealtimeStreamTests','test_trade_delta_sign_uses_aggressor_side','class EngineTests','test_incomplete_snapshot_never_emits_entry','test_coinglass_visible_summary_extracts_metrics','test_coinglass_wall_events_parser_keeps_only_explicit_event_rows')},
-  @{Name='README';File='README.md';Markers=@('LiquidityHeatmap/BTC','This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots')},
-  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','coinglass_browser','LiquidityHeatmap/BTC')},
+  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from market_data import BinanceMarketData','from realtime_stream import BinanceRealtimeStream','def _realtime_tick(self)','def _scan_worker(self, source)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
+  @{Name='Offline self-test';File='self_test.py';Markers=@('class RealtimeStreamTests','test_trade_delta_sign_uses_aggressor_side','class EngineTests','test_incomplete_snapshot_never_emits_entry','test_score_components_only_use_internal_market_inputs','test_output_contains_both_sides_and_engine_version')},
+  @{Name='README';File='README.md';Markers=@('No CoinGlass, browser automation, Chrome/CDP integration','USDⓈ-M Futures uses separate public routes','No SQLite, database, replay archive')},
+  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','import realtime_stream','Binance realtime stream OK')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
-  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','CoinGlass browser feed','coinglass_browser.py','wall_events.py')}
+  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','Binance realtime WebSocket stream','realtime_stream.py','wall_events.py')}
 )
 $running=@(Get-CimInstance Win32_Process | Where-Object {
   $_.Name -in @('python.exe','pythonw.exe','py.exe') -and $_.CommandLine -and
@@ -62,6 +61,21 @@ try {
     }
     throw
   }
+  # Remove obsolete CoinGlass browser integration and its dedicated local browser profile.
+  $obsoletePath=Join-Path $root 'coinglass_browser.py'
+  if(Test-Path -LiteralPath $obsoletePath){
+    Remove-Item -LiteralPath $obsoletePath -Force
+    Write-Host 'Removed obsolete CoinGlass browser integration.' -ForegroundColor Green
+  }
+  $profileRoot=$env:LOCALAPPDATA
+  if($profileRoot){
+    $profilePath=Join-Path $profileRoot 'BTC_Liquidity_Hunter\coinglass_browser_profile'
+    if(Test-Path -LiteralPath $profilePath){
+      Remove-Item -LiteralPath $profilePath -Recurse -Force
+      Write-Host 'Removed dedicated CoinGlass browser profile.' -ForegroundColor Green
+    }
+  }
+
   # Remove the retired Binance REST-derived Wall Events module from existing local folders.
   $obsoletePath=Join-Path $root 'wall_events.py'
   if(Test-Path -LiteralPath $obsoletePath){

@@ -48,11 +48,10 @@ echo ============================================================
 echo Python: %PYEXE%
 "%PYEXE%" --version || goto :fail
 "%PYEXE%" -m pip install --disable-pip-version-check -r requirements.txt || goto :fail
-"%PYEXE%" -c "import tkinter; import urllib.request; import coinglass_browser; import websocket; import realtime_stream; print('Tkinter, CoinGlass and realtime stream OK')" || goto :fail
+"%PYEXE%" -c "import tkinter; import urllib.request; import websocket; import realtime_stream; print('Tkinter and Binance realtime stream OK')" || goto :fail
 "%PYEXE%" -m unittest self_test || goto :fail
 echo.
-echo Starting Signal Mode with Binance API + CoinGlass BTC Orderbook page...
-echo CoinGlass page: https://www.coinglass.com/LiquidityHeatmap/BTC
+echo Starting Signal Mode with Binance API + Spot/Futures realtime streams...
 echo Market snapshots: RAM-only   Database: NONE   Auto Trade: DISABLED
 echo.
 "%PYEXE%" "%APP%"

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
-from datetime import datetime, timedelta
 
 
 ENGINE_ID = "BTC_LIQUIDITY_HUNTER_SIGNAL_ENGINE"
@@ -163,90 +161,6 @@ def _flow_direction(snapshot, direction):
 
 
 
-def _event_timestamp_ms(label, as_of_ms):
-    """Parse only explicit local/ISO event times; unknown formats are not scored."""
-    if not label or _num(as_of_ms) is None:
-        return None
-    text = str(label).strip()
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return parsed.timestamp() * 1000.0
-    except (TypeError, ValueError, OverflowError):
-        pass
-    now = datetime.fromtimestamp(float(as_of_ms) / 1000.0)
-    for fmt in ("%H:%M:%S", "%H:%M"):
-        try:
-            parsed_time = datetime.strptime(text, fmt).time()
-            parsed = datetime.combine(now.date(), parsed_time)
-            if parsed.timestamp() * 1000.0 > float(as_of_ms) + 60_000:
-                parsed -= timedelta(days=1)
-            return parsed.timestamp() * 1000.0
-        except ValueError:
-            continue
-    return None
-
-
-def _coinglass_wall_confirmation(snapshot, direction, reference_price):
-    """Score only fresh, explicit CoinGlass events with a readable BTC price near setup."""
-    payload = snapshot.get("coinglass_wall_events") or {}
-    if not (payload.get("available") and payload.get("tab_found") and payload.get("tab_selected")):
-        return {"points": 0, "matched": 0, "reasons": ["CoinGlass Wall Events chưa khả dụng; không tính điểm"]}
-    reference = _num(reference_price)
-    as_of_ms = _num(payload.get("as_of_ms"))
-    if reference is None or reference <= 0 or as_of_ms is None:
-        return {"points": 0, "matched": 0, "reasons": ["Thiếu giá tham chiếu hoặc thời điểm đọc CoinGlass; không tính điểm"]}
-    supportive = []
-    adverse = []
-    for event in payload.get("events", []):
-        if not isinstance(event, dict):
-            continue
-        kind = str(event.get("event_type", "")).upper()
-        if kind not in ("FILLED", "PULLED"):
-            continue
-        event_ms = _event_timestamp_ms(event.get("time_label"), as_of_ms)
-        if event_ms is None:
-            continue
-        age_ms = as_of_ms - event_ms
-        if age_ms < -60_000 or age_ms > 5 * 60_000:
-            continue
-        cells = event.get("cells") if isinstance(event.get("cells"), list) else []
-        row_text = str(event.get("row_text", ""))
-        text = " ".join([str(x) for x in cells] + [row_text]).lower()
-        side = "BID" if re.search(r"\bbid\b", text) else ("ASK" if re.search(r"\bask\b", text) else None)
-        if side is None:
-            continue
-        prices = []
-        for cell in cells:
-            raw = str(cell).strip().replace("$", "").replace(",", "")
-            if not re.fullmatch(r"\d+(?:\.\d+)?", raw):
-                continue
-            value = _num(raw)
-            if value is not None and reference * 0.80 <= value <= reference * 1.20:
-                prices.append(value)
-        if not prices:
-            continue
-        event_price = min(prices, key=lambda value: abs(value - reference))
-        if abs(event_price - reference) / reference > 0.0035:
-            continue
-        is_supportive = (
-            (direction == "LONG" and ((side == "BID" and kind == "FILLED") or (side == "ASK" and kind == "PULLED")))
-            or (direction == "SHORT" and ((side == "ASK" and kind == "FILLED") or (side == "BID" and kind == "PULLED")))
-        )
-        (supportive if is_supportive else adverse).append((kind, side, event_price))
-    if supportive and not adverse:
-        return {"points": 4, "matched": len(supportive),
-                "reasons": ["CoinGlass xác nhận thanh khoản cùng hướng: %s %s gần vùng setup (event ≤5 phút)" %
-                            (supportive[-1][0], supportive[-1][1])]}
-    if adverse and not supportive:
-        return {"points": -5, "matched": len(adverse),
-                "reasons": ["CoinGlass cảnh báo Wall Event ngược hướng: %s %s gần vùng setup (event ≤5 phút)" %
-                            (adverse[-1][0], adverse[-1][1])]}
-    if supportive and adverse:
-        return {"points": 0, "matched": len(supportive) + len(adverse),
-                "reasons": ["CoinGlass Wall Events gần vùng setup đang mâu thuẫn; không cộng điểm"]}
-    return {"points": 0, "matched": 0,
-            "reasons": ["Không có Filled/Pulled CoinGlass event đủ gần và đủ mới; không tính điểm"]}
-
 def _score_direction(snapshot, direction, bias):
     five = snapshot.get("futures_klines", {}).get("5m", [])
     fifteen = snapshot.get("futures_klines", {}).get("15m", [])
@@ -272,10 +186,6 @@ def _score_direction(snapshot, direction, bias):
     micro = _micro_break(one, direction)
     has_event = bool(sweep or breakout or absorb)
     reasons = []
-    cg = snapshot.get("coinglass") or {}
-    cg_imbalance = _num(cg.get("imbalance_pct")) if cg.get("available") else None
-    if cg_imbalance is not None:
-        reasons.append("CoinGlass orderbook imbalance %+.1f%% (context only; not scored)" % cg_imbalance)
     score = 0
     components = {}
 
@@ -388,12 +298,6 @@ def _score_direction(snapshot, direction, bias):
         for value in imbalances
     )
     components["Order Book context"] = 5 if aligned_depth else 2
-
-    wall_reference = (sweep.get("level") if sweep else
-                      (breakout.get("level") if breakout else one[-1]["close"]))
-    wall_context = _coinglass_wall_confirmation(snapshot, direction, wall_reference)
-    components["CoinGlass Wall Events"] = wall_context["points"]
-    reasons.extend(wall_context["reasons"])
 
     score = max(0, min(100, sum(components.values())))
     critical_ok = bool(snapshot.get("critical_ok"))
