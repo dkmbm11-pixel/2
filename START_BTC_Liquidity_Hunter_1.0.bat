@@ -47,7 +47,8 @@ echo              BTC LIQUIDITY HUNTER 1.0
 echo ============================================================
 echo Python: %PYEXE%
 "%PYEXE%" --version || goto :fail
-"%PYEXE%" -c "import tkinter; import urllib.request; import coinglass_browser; print('Tkinter, network and CoinGlass connector OK')" || goto :fail
+"%PYEXE%" -m pip install --disable-pip-version-check -r requirements.txt || goto :fail
+"%PYEXE%" -c "import tkinter; import urllib.request; import coinglass_browser; import websocket; import realtime_stream; print('Tkinter, CoinGlass and realtime stream OK')" || goto :fail
 "%PYEXE%" -m unittest self_test || goto :fail
 echo.
 echo Starting Signal Mode with Binance API + CoinGlass BTC Orderbook page...

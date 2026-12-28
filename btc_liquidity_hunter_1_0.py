@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from market_data import BinanceMarketData
 from coinglass_browser import CoinGlassBrowserFeed
 from signal_engine import analyze_market
+from realtime_stream import BinanceRealtimeStream
 
 
 APP_VERSION = "1.0.0"
@@ -58,6 +59,8 @@ class LiquidityHunterApp:
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
         self.coinglass = CoinGlassBrowserFeed()
+        self.realtime = BinanceRealtimeStream()
+        self.realtime.start()
         self.scan_running = False
         self.refresh_queued = False
         self.auto_scan = tk.BooleanVar(value=True)
@@ -67,6 +70,7 @@ class LiquidityHunterApp:
         self._timer_id = None
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
+        self._schedule_realtime_tick()
         self._set_status("Đang khởi tạo — Binance API + CoinGlass browser, không lưu database.")
         self.request_scan("Khởi động")
         self._schedule_next_scan()
@@ -95,6 +99,10 @@ class LiquidityHunterApp:
         self.status_label = tk.Label(header, text="ĐANG KẾT NỐI", bg="#243448", fg="#dce6f2",
                                      font=("Segoe UI", 9, "bold"), padx=12, pady=7)
         self.status_label.pack(side="right")
+        self.realtime_label = tk.Label(header, text="REALTIME STREAM: CONNECTING",
+                                       bg="#101722", fg="#fbbf24",
+                                       font=("Segoe UI", 8, "bold"))
+        self.realtime_label.pack(side="right", padx=10)
 
         controls = tk.Frame(self.root, bg="#101722")
         controls.pack(fill="x", padx=20, pady=(0, 12))
@@ -213,6 +221,32 @@ class LiquidityHunterApp:
             fg="#c9f7dd" if good else "#f9dda0",
         )
 
+    def _schedule_realtime_tick(self):
+        self.root.after(500, self._realtime_tick)
+
+    def _realtime_tick(self):
+        try:
+            live = self.realtime.snapshot()
+            markets = live.get("markets", {})
+            futures = markets.get("futures", {})
+            spot = markets.get("spot", {})
+            price = futures.get("price") or spot.get("price")
+            if price is not None:
+                self.metric_vars["price"].set(fmt_price(price))
+            if spot.get("fresh"):
+                self.metric_vars["spot_delta"].set(fmt_delta(spot.get("delta_5m_quote")))
+            if futures.get("fresh"):
+                self.metric_vars["futures_delta"].set(fmt_delta(futures.get("delta_5m_quote")))
+            if live.get("fresh"):
+                self.realtime_label.configure(text="REALTIME STREAM: LIVE", fg="#4ade80")
+            elif live.get("connected"):
+                self.realtime_label.configure(text="REALTIME STREAM: WAITING DATA", fg="#fbbf24")
+            else:
+                self.realtime_label.configure(text="REALTIME STREAM: RECONNECTING", fg="#fb923c")
+        except Exception:
+            self.realtime_label.configure(text="REALTIME STREAM: UNAVAILABLE", fg="#fb7185")
+        self._schedule_realtime_tick()
+
     def _manual_refresh(self):
         self.request_scan("Refresh thủ công")
 
@@ -247,6 +281,7 @@ class LiquidityHunterApp:
         error = None
         try:
             snapshot = self.market_data.fetch_snapshot()
+            snapshot['realtime'] = self.realtime.snapshot()
             # CoinGlass is optional context: Binance scans remain usable if the browser is unavailable.
             snapshot["coinglass"] = self.coinglass.snapshot()
             snapshot["coinglass_wall_events"] = self.coinglass.wall_events_snapshot()
@@ -467,6 +502,7 @@ class LiquidityHunterApp:
         self.data_text.configure(state="disabled")
 
     def _close(self):
+        self.realtime.stop()
         self.coinglass.close_connection()
         self.root.destroy()
 

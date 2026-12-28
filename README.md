@@ -8,7 +8,8 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - The app selects the official CoinGlass **Wall events** tab and reads only visible rows explicitly marked Placed, Filled or Pulled. This is the only source used for Wall Events; the app does not derive, infer or display Wall Events from Binance REST snapshots. If the CoinGlass tab or rows are unavailable, the app reports that state rather than inventing events.
 - No SQLite, database, replay archive, or persistent market-data snapshots.
 - Binance market metrics, CoinGlass page metrics, visible CoinGlass Wall Events and short rolling Spot/Futures flow buffers stay in RAM only. Binance order-book depth is used only for ordinary depth metrics, never to create Wall Events. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
-- Automatic scan every 60 seconds, plus a manual Refresh button.
+- Binance Spot and USD-M Futures public WebSocket streams continuously update trade price, aggressor delta and best bid/ask; rolling data stays in RAM.
+- REST structural scan every 60 seconds, plus manual Refresh. Live ticks update the dashboard but do not bypass closed-candle Entry confirmation.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts as soon as the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
 - Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
@@ -30,7 +31,7 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 3. On first launch, complete any CoinGlass login/cookie prompt in that browser window.
 4. To update later, close the application and run UPDATE_BTC_Liquidity_Hunter_1.0.bat.
 
-Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled, plus Chrome or Edge for CoinGlass context. No third-party Python packages are required.
+Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled, plus Chrome or Edge for CoinGlass context. The launcher installs `websocket-client` from `requirements.txt` for the live Binance WebSocket streams.
 
 ## Optional API key
 Set BINANCE_API_KEY in the Windows environment before launching. Use a market-data/read-only key only. Do not enable trading or withdrawal permissions. The application never persists the key.
@@ -38,6 +39,6 @@ Set BINANCE_API_KEY in the Windows environment before launching. Use a market-da
 ## Validation
 Run: python -m unittest self_test
 
-CoinGlass browser access is verified on the user's Windows machine at runtime. Only Placed/Filled/Pulled rows read from the visible official CoinGlass tab are treated as Wall Events, and they remain context-only. Binance REST snapshots are not used to infer Wall Events. The app does not call hidden/private endpoints or claim complete historical coverage.
+CoinGlass browser access is verified on the user's Windows machine at runtime. Only Placed/Filled/Pulled rows read from the visible official CoinGlass tab are treated as Wall Events, and they remain context-only. Binance REST snapshots are not used to infer Wall Events. The app does not call hidden/private endpoints or claim complete historical coverage. Binance WebSocket streams are public market-data feeds only and never place orders; live values are marked stale after 10 seconds without messages.
 
 The app is a research/signal tool, not investment advice or an automated execution system.

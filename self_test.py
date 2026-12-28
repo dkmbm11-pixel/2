@@ -4,6 +4,7 @@ import unittest
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import parse_visible_summary, parse_visible_wall_events
+from realtime_stream import decode_stream_message
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -18,6 +19,23 @@ def make_bars(count=80, start=50000.0, step=5.0):
             "volume": 100.0 + (index % 7),
         })
     return bars
+
+
+class RealtimeStreamTests(unittest.TestCase):
+    def test_trade_delta_sign_uses_aggressor_side(self):
+        buy = decode_stream_message("spot", '{"data":{"e":"trade","p":"90000","q":"0.2","m":false,"T":1000}}')
+        sell = decode_stream_message("spot", '{"data":{"e":"trade","p":"90000","q":"0.2","m":true,"T":1000}}')
+        self.assertEqual(buy["delta_quote"], 18000.0)
+        self.assertEqual(sell["delta_quote"], -18000.0)
+
+    def test_book_ticker_decode(self):
+        row = decode_stream_message("futures", '{"data":{"e":"bookTicker","b":"90000","B":"1.2","a":"90001","A":"0.8"}}')
+        self.assertEqual(row["best_bid"], 90000.0)
+        self.assertEqual(row["best_ask"], 90001.0)
+        self.assertEqual(row["bid_qty"], 1.2)
+
+    def test_invalid_stream_payload_is_ignored(self):
+        self.assertIsNone(decode_stream_message("spot", "not-json"))
 
 
 class EngineTests(unittest.TestCase):
