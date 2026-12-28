@@ -439,8 +439,7 @@ class LiquidityHunterApp:
         self.data_text.configure(state="disabled")
 
     def _close(self):
-        self._closing = True
-        for timer_id in (self._timer_id,)
+        for timer_id in (self._timer_id,):
             if timer_id is not None:
                 try:
                     self.root.after_cancel(timer_id)
