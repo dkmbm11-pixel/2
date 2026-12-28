@@ -390,16 +390,9 @@ class BinanceMarketData:
                 if stamp is None or completed_ms - stamp > 600_000 or stamp > completed_ms + 5_000:
                     missing.append(name + ": latest sample stale or timestamp missing")
 
-        if self.api_key:
-            for name, rows in (
-                ("top_trader_account", top_account_rows),
-                ("top_trader_position", top_position_rows),
-            ):
-                if len(rows) < 13:
-                    missing.append("%s: %s/13 samples" % (name, len(rows)))
-                elif _number(rows[-1].get("timestamp")) is None or completed_ms - _number(rows[-1].get("timestamp")) > 600_000:
-                    missing.append(name + ": latest sample stale or timestamp missing")
-
+        # Top Trader is contextual/optional: an endpoint permission issue,
+        # partial history, or stale sample must not mark the core Binance
+        # market-data snapshot as incomplete or block ENTRY by itself.
         for name, received_ms in endpoint_received_ms.items():
             if completed_ms - received_ms > 30_000:
                 missing.append(name + ": API response arrived too late")
@@ -425,10 +418,20 @@ class BinanceMarketData:
                 "top_trader_position: API key not configured",
             ])
         else:
-            if not top_account:
-                optional_missing.append("top_trader_account: unavailable")
-            if not top_position:
-                optional_missing.append("top_trader_position: unavailable")
+            for name, rows in (
+                ("top_trader_account", top_account_rows),
+                ("top_trader_position", top_position_rows),
+            ):
+                if name in errors:
+                    optional_missing.append("%s: optional endpoint error: %s" % (name, errors[name]))
+                elif not rows:
+                    optional_missing.append(name + ": unavailable (optional)")
+                elif len(rows) < 13:
+                    optional_missing.append("%s: %s/13 samples (optional)" % (name, len(rows)))
+                else:
+                    stamp = _number(rows[-1].get("timestamp"))
+                    if stamp is None or completed_ms - stamp > 600_000 or stamp > completed_ms + 5_000:
+                        optional_missing.append(name + ": latest sample stale (optional)")
 
         return {
             "symbol": SYMBOL,
