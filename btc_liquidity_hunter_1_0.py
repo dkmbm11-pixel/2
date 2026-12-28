@@ -658,7 +658,15 @@ class LiquidityHunterApp:
 
         lines = []
         lines.append("As of: " + utc_text(snapshot.get("as_of_ms")))
-        lines.append("Required datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
+        lines.append("Required REST datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
+        quality = snapshot.get("data_quality") or {}
+        latency = quality.get("endpoint_latency_ms") or {}
+        max_latency = max(latency.values()) if latency else None
+        lines.append("API data_quality: %s · endpoints %d · max latency %s ms" % (
+            "PASS" if quality.get("ok") else "FAIL",
+            len(latency),
+            int(max_latency) if max_latency is not None else "—",
+        ))
         lines.append("Top Trader data: " + ("API key configured" if snapshot.get("api_key_configured") else "API key not set; other public data remains active"))
         live_markets = (snapshot.get("realtime") or {}).get("markets", {})
         lines.append("Flow source: realtime Spot trade + Futures aggTrade when fresh; closed 1M Kline is display fallback only")
