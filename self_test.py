@@ -438,7 +438,8 @@ class BinanceTopTraderApiTests(unittest.TestCase):
 
         self.assertEqual(snapshot["funding"]["mark_price"], 50000.0)
         self.assertEqual(snapshot["funding"]["index_price"], 49990.0)
-        self.assertEqual(snapshot["taker_ratio"]["buySellRatio"], "1.0")
+        self.assertAlmostEqual(float(snapshot["taker_ratio"]["buySellRatio"]), 1.012, places=6)
+        self.assertEqual(snapshot["taker_ratio"]["sample_count"], 13)
         self.assertEqual(snapshot["depth"]["spot"]["best_bid"], 50000.0)
         self.assertEqual(snapshot["depth"]["spot"]["best_ask"], 50001.0)
         self.assertAlmostEqual(snapshot["depth"]["spot"]["imbalance"], 1 / 3, places=6)
@@ -474,8 +475,10 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertIn(position_path, paths)
         self.assertTrue(calls[account_path].kwargs.get("require_key"))
         self.assertTrue(calls[position_path].kwargs.get("require_key"))
-        self.assertEqual(snapshot["top_trader_account"]["longShortRatio"], "1.2")
-        self.assertEqual(snapshot["top_trader_position"]["longShortRatio"], "1.3")
+        self.assertAlmostEqual(float(snapshot["top_trader_account"]["longShortRatio"]), 1.212, places=6)
+        self.assertEqual(snapshot["top_trader_account"]["sample_count"], 13)
+        self.assertAlmostEqual(float(snapshot["top_trader_position"]["longShortRatio"]), 1.312, places=6)
+        self.assertEqual(snapshot["top_trader_position"]["sample_count"], 13)
         self.assertTrue(snapshot["api_key_configured"])
 
 
