@@ -193,9 +193,9 @@ class BinanceMarketData:
             "open_interest": lambda: self._futures("/fapi/v1/openInterest", {"symbol": SYMBOL}),
             "open_interest_hist": lambda: self._futures("/futures/data/openInterestHist", {"symbol": SYMBOL, "period": "5m", "limit": 13}),
             "premium_index": lambda: self._futures("/fapi/v1/premiumIndex", {"symbol": SYMBOL}),
-            "funding_history": lambda: self._futures("/fapi/v1/fundingRate", {"symbol": SYMBOL, "limit": 3}),
-            "taker_ratio": lambda: self._futures("/futures/data/takerlongshortRatio", {"symbol": SYMBOL, "period": "5m", "limit": 3}),
-            "global_long_short": lambda: self._futures("/futures/data/globalLongShortAccountRatio", {"symbol": SYMBOL, "period": "5m", "limit": 3}),
+            "funding_history": lambda: self._futures("/fapi/v1/fundingRate", {"symbol": SYMBOL, "limit": 6}),
+            "taker_ratio": lambda: self._futures("/futures/data/takerlongshortRatio", {"symbol": SYMBOL, "period": "5m", "limit": 13}),
+            "global_long_short": lambda: self._futures("/futures/data/globalLongShortAccountRatio", {"symbol": SYMBOL, "period": "5m", "limit": 13}),
         })
         # Binance documents both Top Trader endpoints as requiring the
         # X-MBX-APIKEY header (MARKET_DATA access; no request signature).
@@ -204,25 +204,36 @@ class BinanceMarketData:
         if self.api_key:
             jobs["top_trader_account"] = lambda: self._futures(
                 "/futures/data/topLongShortAccountRatio",
-                {"symbol": SYMBOL, "period": "5m", "limit": 3},
+                {"symbol": SYMBOL, "period": "5m", "limit": 13},
                 require_key=True,
             )
             jobs["top_trader_position"] = lambda: self._futures(
                 "/futures/data/topLongShortPositionRatio",
-                {"symbol": SYMBOL, "period": "5m", "limit": 3},
+                {"symbol": SYMBOL, "period": "5m", "limit": 13},
                 require_key=True,
             )
 
         values = {}
         errors = {}
-        with ThreadPoolExecutor(max_workers=12) as pool:
-            futures = {pool.submit(fn): name for name, fn in jobs.items()}
+        endpoint_received_ms = {}
+        endpoint_latency_ms = {}
+
+        def run_job(name, fn):
+            started_ms = _now_ms()
+            value = fn()
+            endpoint_received_ms[name] = _now_ms()
+            endpoint_latency_ms[name] = endpoint_received_ms[name] - started_ms
+            return value
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            futures = {pool.submit(run_job, name, fn): name for name, fn in jobs.items()}
             for future in as_completed(futures):
                 name = futures[future]
                 try:
                     values[name] = future.result()
                 except Exception as exc:
                     errors[name] = str(exc)
+        completed_ms = _now_ms()
 
         def flow_from_closed_1m(bars):
             def summarize(sample):
@@ -280,23 +291,132 @@ class BinanceMarketData:
         funding_latest = _number(premium.get("lastFundingRate")) if isinstance(premium, dict) else None
         if funding_latest is None and funding_rows:
             funding_latest = _number(funding_rows[-1].get("fundingRate"))
+        def enrich_ratio_series(rows, field):
+            rows = list(rows or [])
+            rows.sort(key=lambda row: _number(row.get("timestamp"), 0.0))
+            latest = dict(self._last_row(rows) or {})
+            current_ratio = _number(latest.get(field))
+
+            def change_from(samples_back):
+                if current_ratio is None or len(rows) <= samples_back:
+                    return None
+                base = _number(rows[-(samples_back + 1)].get(field))
+                if base is None or base == 0:
+                    return None
+                return (current_ratio / base - 1.0) * 100.0
+
+            latest["history"] = rows
+            latest["sample_count"] = len(rows)
+            latest["change_15m_pct"] = change_from(3)
+            latest["change_1h_pct"] = change_from(12)
+            latest["last_timestamp_ms"] = _number(latest.get("timestamp"))
+            return latest if rows else None
+
         global_ls_rows = values.get("global_long_short") or []
-        global_ls = self._last_row(global_ls_rows)
+        global_ls = enrich_ratio_series(global_ls_rows, "longShortRatio")
         taker_rows = values.get("taker_ratio") or []
-        taker_latest = self._last_row(taker_rows)
+        taker_latest = enrich_ratio_series(taker_rows, "buySellRatio")
         top_account_rows = values.get("top_trader_account") or []
         top_position_rows = values.get("top_trader_position") or []
+        top_account = enrich_ratio_series(top_account_rows, "longShortRatio")
+        top_position = enrich_ratio_series(top_position_rows, "longShortRatio")
 
-        required = (
-            "spot_1d", "spot_4h", "spot_15m", "spot_5m", "spot_1m",
-            "futures_4h", "futures_15m", "futures_5m", "futures_1m",
-            "open_interest", "premium_index",
-        )
-        missing = [name for name in required if name not in values or values[name] is None or values[name] == []]
+        funding_change_last = None
+        if len(funding_rows) >= 2:
+            previous_rate = _number(funding_rows[-2].get("fundingRate"))
+            latest_rate = _number(funding_rows[-1].get("fundingRate"))
+            if previous_rate is not None and latest_rate is not None:
+                funding_change_last = latest_rate - previous_rate
+
+        required_minimums = {
+            "spot_1d": 55, "spot_4h": 55, "spot_1h": 24,
+            "spot_15m": 22, "spot_5m": 22, "spot_1m": 15,
+            "futures_4h": 55, "futures_1h": 24, "futures_15m": 22,
+            "futures_5m": 22, "futures_1m": 15,
+            "open_interest_hist": 13, "funding_history": 2,
+            "taker_ratio": 13, "global_long_short": 13,
+        }
+        missing = []
+        for name in (
+            "spot_1d", "spot_4h", "spot_1h", "spot_15m", "spot_5m", "spot_1m",
+            "futures_4h", "futures_1h", "futures_15m", "futures_5m", "futures_1m",
+            "ticker_24h", "depth_spot", "depth_futures", "open_interest",
+            "open_interest_hist", "premium_index", "funding_history",
+            "taker_ratio", "global_long_short",
+        ):
+            value = values.get(name)
+            if value is None or value == [] or value == {}:
+                missing.append(name + ": unavailable")
+                continue
+            minimum = required_minimums.get(name)
+            if minimum and (not isinstance(value, list) or len(value) < minimum):
+                missing.append("%s: %s/%s samples" % (
+                    name, len(value) if isinstance(value, list) else 0, minimum
+                ))
+
+        if oi_current is None:
+            missing.append("open_interest: invalid value")
+
+        interval_ms = {
+            "1d": 86_400_000, "4h": 14_400_000, "1h": 3_600_000,
+            "15m": 900_000, "5m": 300_000, "1m": 60_000,
+        }
+        for market, intervals in (
+            ("spot", ("1d", "4h", "1h", "15m", "5m", "1m")),
+            ("futures", ("4h", "1h", "15m", "5m", "1m")),
+        ):
+            for interval in intervals:
+                name = market + "_" + interval
+                rows = values.get(name) or []
+                if rows:
+                    close_ms = _number(rows[-1].get("close_time_ms"))
+                    age = completed_ms - close_ms if close_ms is not None else None
+                    if age is None or age < -5_000 or age > interval_ms[interval] * 1.75 + 30_000:
+                        missing.append(name + ": stale or invalid candle timestamp")
+
+        for name in ("open_interest_hist", "taker_ratio", "global_long_short"):
+            rows = values.get(name) or []
+            if rows:
+                stamp = _number(rows[-1].get("timestamp"))
+                if stamp is None or completed_ms - stamp > 600_000 or stamp > completed_ms + 5_000:
+                    missing.append(name + ": latest sample stale or timestamp missing")
+
+        if self.api_key:
+            for name, rows in (
+                ("top_trader_account", top_account_rows),
+                ("top_trader_position", top_position_rows),
+            ):
+                if len(rows) < 13:
+                    missing.append("%s: %s/13 samples" % (name, len(rows)))
+                elif _number(rows[-1].get("timestamp")) is None or completed_ms - _number(rows[-1].get("timestamp")) > 600_000:
+                    missing.append(name + ": latest sample stale or timestamp missing")
+
+        for name, received_ms in endpoint_received_ms.items():
+            if completed_ms - received_ms > 30_000:
+                missing.append(name + ": API response arrived too late")
+
+        data_quality = {
+            "ok": len(missing) == 0,
+            "missing": missing,
+            "errors": dict(errors),
+            "endpoint_received_ms": dict(endpoint_received_ms),
+            "endpoint_latency_ms": dict(endpoint_latency_ms),
+            "checked_at_ms": completed_ms,
+        }
+        optional_missing = []
+        if not self.api_key:
+            optional_missing.extend([
+                "top_trader_account: API key not configured",
+                "top_trader_position: API key not configured",
+            ])
+        elif not top_account:
+            optional_missing.append("top_trader_account: unavailable")
+        elif not top_position:
+            optional_missing.append("top_trader_position: unavailable")
 
         return {
             "symbol": SYMBOL,
-            "as_of_ms": now_ms,
+            "as_of_ms": completed_ms,
             "spot_klines": spot_klines,
             "futures_klines": futures_klines,
             "flow": flow,
@@ -318,13 +438,18 @@ class BinanceMarketData:
                 "index_price": _number(premium.get("indexPrice")) if isinstance(premium, dict) else None,
                 "next_funding_time": premium.get("nextFundingTime") if isinstance(premium, dict) else None,
                 "history": funding_rows,
+                "change_since_previous": funding_change_last,
             },
             "taker_ratio": taker_latest,
             "global_long_short": global_ls,
-            "top_trader_account": self._last_row(top_account_rows),
-            "top_trader_position": self._last_row(top_position_rows),
+            "top_trader_account": top_account,
+            "top_trader_position": top_position,
             "errors": errors,
             "missing_required": missing,
-            "critical_ok": len(missing) == 0,
+            "optional_missing": optional_missing,
+            "endpoint_received_ms": endpoint_received_ms,
+            "endpoint_latency_ms": endpoint_latency_ms,
+            "data_quality": data_quality,
+            "critical_ok": data_quality["ok"],
             "api_key_configured": bool(self.api_key),
         }
