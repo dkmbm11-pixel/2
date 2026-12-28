@@ -11,7 +11,7 @@ $files=@(
   @{Name='Offline self-test';File='self_test.py';Markers=@('class EngineTests','test_incomplete_snapshot_never_emits_entry')},
   @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','Heatmap: OFF')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
-  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','class BinanceMarketData')}
+  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1',"$repo='dkmbm11-pixel/2'")}
 )
 $running=@(Get-CimInstance Win32_Process | Where-Object {
   $_.Name -in @('python.exe','pythonw.exe','py.exe') -and $_.CommandLine -and

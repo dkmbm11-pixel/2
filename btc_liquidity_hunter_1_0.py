@@ -322,12 +322,11 @@ class LiquidityHunterApp:
         lines.append("As of: " + utc_text(snapshot.get("as_of_ms")))
         lines.append("Required datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
         lines.append("API key: " + ("configured (optional Top Trader)" if snapshot.get("api_key_configured") else "not set (public endpoints only)"))
-        lines.append("Flow RAM buffer: Spot %s samples · Futures %s samples" % (
+        lines.append("Flow source: closed 1M Kline taker-buy quote volume")
+        lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
             flow.get("spot", {}).get("sample_count_5m", 0),
             flow.get("futures", {}).get("sample_count_5m", 0),
         ))
-        lines.append("Spot aggTrades capped: " + str(bool(flow.get("spot", {}).get("truncated"))))
-        lines.append("Futures aggTrades capped: " + str(bool(flow.get("futures", {}).get("truncated"))))
         if snapshot.get("missing_required"):
             lines.append("")
             lines.append("MISSING REQUIRED:")

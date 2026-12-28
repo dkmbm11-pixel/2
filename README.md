@@ -12,11 +12,11 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
 
 ## Inputs
-Spot: klines, 24h ticker, aggregated trades, order book.
-USD-M Futures: klines, aggregated trades, order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
+Spot: closed klines (including taker-buy quote volume), 24h ticker, order book.
+USD-M Futures: closed klines (including taker-buy quote volume), order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
 Optional: Top Trader account and position ratios with an API key.
 
-The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD RAM buffers, OI, funding, positioning and depth context. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
+The engine uses closed candles across 1D/4H/1H/15M/5M/1M, multi-market taker delta/CVD calculated from closed 1M candles, OI, funding, positioning and depth context. It requires a structural event, 1M confirmation, flow confirmation, complete critical data and a minimum score before displaying ENTRY READY. Otherwise it displays WAIT.
 
 TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop. They are estimates, not guaranteed execution prices.
 

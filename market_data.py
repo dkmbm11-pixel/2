@@ -8,8 +8,6 @@ from __future__ import annotations
 import os
 import time
 import json
-import threading
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -45,12 +43,6 @@ class BinanceMarketData:
 
     def __init__(self, api_key=None):
         self.api_key = (api_key or os.environ.get("BINANCE_API_KEY", "")).strip()
-        self._cursor = {}
-        self._flow_buffers = {
-            "spot": deque(maxlen=30),
-            "futures": deque(maxlen=30),
-        }
-        self._lock = threading.Lock()
 
     def _request_json(self, base, path, params=None, api_key=False):
         query = urlencode(params or {})
@@ -137,49 +129,6 @@ class BinanceMarketData:
         result.sort(key=lambda item: item["open_time_ms"])
         return result
 
-    def _trade_window(self, market, now_ms):
-        key = market
-        previous = self._cursor.get(key)
-        start = max(0, previous - 1500) if previous else max(0, now_ms - 5 * 60 * 1000)
-        if now_ms - start > 5 * 60 * 1000:
-            start = now_ms - 5 * 60 * 1000
-        params = {
-            "symbol": SYMBOL,
-            "startTime": start,
-            "endTime": now_ms,
-            "limit": 1000,
-        }
-        rows = self._spot("/api/v3/aggTrades", params) if market == "spot" else self._futures("/fapi/v1/aggTrades", params)
-        buy_quote = 0.0
-        sell_quote = 0.0
-        count = 0
-        for row in rows:
-            try:
-                price = _number(row.get("p"))
-                quantity = _number(row.get("q"))
-                if price is None or quantity is None or price <= 0 or quantity <= 0:
-                    continue
-                quote = price * quantity
-                # m=true means buyer was maker, so the aggressor was a seller.
-                if bool(row.get("m")):
-                    sell_quote += quote
-                else:
-                    buy_quote += quote
-                count += 1
-            except (AttributeError, TypeError, ValueError):
-                continue
-        self._cursor[key] = now_ms
-        return {
-            "start_time_ms": start,
-            "end_time_ms": now_ms,
-            "buy_quote": buy_quote,
-            "sell_quote": sell_quote,
-            "delta_quote": buy_quote - sell_quote,
-            "buy_sell_ratio": buy_quote / sell_quote if sell_quote > 0 else (99.0 if buy_quote > 0 else 1.0),
-            "trade_count": count,
-            "truncated": len(rows) >= 1000,
-        }
-
     @staticmethod
     def _depth_summary(payload):
         bids = payload.get("bids", []) if isinstance(payload, dict) else []
@@ -221,8 +170,6 @@ class BinanceMarketData:
                     lambda market=market, interval=interval: self._candles(market, interval, now_ms)
                 )
         jobs.update({
-            "flow_spot": lambda: self._trade_window("spot", now_ms),
-            "flow_futures": lambda: self._trade_window("futures", now_ms),
             "ticker_24h": lambda: self._spot("/api/v3/ticker/24hr", {"symbol": SYMBOL}),
             "depth_spot": lambda: self._depth_summary(self._spot("/api/v3/depth", {"symbol": SYMBOL, "limit": 100})),
             "depth_futures": lambda: self._depth_summary(self._futures("/fapi/v1/depth", {"symbol": SYMBOL, "limit": 100})),
@@ -256,30 +203,37 @@ class BinanceMarketData:
                 except Exception as exc:
                     errors[name] = str(exc)
 
-        flow = {}
-        for market in ("spot", "futures"):
-            current = values.get("flow_" + market)
-            if current is not None:
-                self._flow_buffers[market].append(current)
-            samples = [
-                item for item in self._flow_buffers[market]
-                if item.get("end_time_ms", 0) >= now_ms - 5 * 60 * 1000
-            ]
-            samples15 = [
-                item for item in self._flow_buffers[market]
-                if item.get("end_time_ms", 0) >= now_ms - 15 * 60 * 1000
-            ]
-            sum5 = sum(item["delta_quote"] for item in samples)
-            sum15 = sum(item["delta_quote"] for item in samples15)
-            flow[market] = {
-                "current": current or {},
-                "delta_5m_quote": sum5,
-                "delta_15m_quote": sum15,
-                "buy_5m_quote": sum(item["buy_quote"] for item in samples),
-                "sell_5m_quote": sum(item["sell_quote"] for item in samples),
-                "sample_count_5m": len(samples),
-                "truncated": any(item.get("truncated") for item in samples),
+        def flow_from_closed_1m(bars):
+            def summarize(sample):
+                total_quote = sum(_number(bar.get("quote_volume"), 0.0) for bar in sample)
+                buy_quote = sum(_number(bar.get("taker_buy_quote"), 0.0) for bar in sample)
+                sell_quote = max(0.0, total_quote - buy_quote)
+                return {
+                    "buy_quote": buy_quote,
+                    "sell_quote": sell_quote,
+                    "delta_quote": buy_quote - sell_quote,
+                    "buy_sell_ratio": buy_quote / sell_quote if sell_quote > 0 else (99.0 if buy_quote > 0 else 1.0),
+                }
+            bars = bars or []
+            current = summarize(bars[-1:]) if bars else {}
+            last5 = summarize(bars[-5:])
+            last15 = summarize(bars[-15:])
+            return {
+                "current": current,
+                "delta_5m_quote": last5["delta_quote"],
+                "delta_15m_quote": last15["delta_quote"],
+                "buy_5m_quote": last5["buy_quote"],
+                "sell_5m_quote": last5["sell_quote"],
+                "sample_count_5m": min(5, len(bars)),
+                "sample_count_15m": min(15, len(bars)),
+                "truncated": False,
+                "source": "closed_1m_kline_taker_buy_quote",
             }
+
+        flow = {
+            "spot": flow_from_closed_1m(values.get("spot_1m", [])),
+            "futures": flow_from_closed_1m(values.get("futures_1m", [])),
+        }
 
         spot_klines = {tf: values.get("spot_" + tf, []) for tf in ("1d", "4h", "1h", "15m", "5m", "1m")}
         futures_klines = {tf: values.get("futures_" + tf, []) for tf in ("4h", "1h", "15m", "5m", "1m")}
@@ -308,11 +262,9 @@ class BinanceMarketData:
         required = (
             "spot_1d", "spot_4h", "spot_15m", "spot_5m", "spot_1m",
             "futures_4h", "futures_15m", "futures_5m", "futures_1m",
-            "flow_spot", "flow_futures", "open_interest", "premium_index",
+            "open_interest", "premium_index",
         )
         missing = [name for name in required if name not in values or values[name] is None or values[name] == []]
-        # A valid zero-trade response is a valid flow sample, but an endpoint failure is not.
-        missing = [name for name in missing if name not in ("flow_spot", "flow_futures") or name in errors]
 
         return {
             "symbol": SYMBOL,
