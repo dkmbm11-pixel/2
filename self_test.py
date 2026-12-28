@@ -317,6 +317,7 @@ class EngineTests(unittest.TestCase):
 
         for name in ("spot", "futures"):
             snapshot["realtime"]["markets"][name]["depth_synced"] = True
+            snapshot["realtime"]["markets"][name]["depth_ready"] = True
             snapshot["realtime"]["markets"][name]["depth_coverage"] = True
         self.assertTrue(_live_market_quality(snapshot)["ok"])
 
