@@ -468,7 +468,12 @@ def _score_direction(snapshot, direction, bias):
 
     depth = snapshot.get("depth", {})
     depth_rows = [depth.get("spot"), depth.get("futures")]
-    imbalances = [_num(row.get("imbalance")) for row in depth_rows if isinstance(row, dict)]
+    # Only score imbalance when the local book fully covers the displayed +/-0.5% band.
+    imbalances = [
+        _num(row.get("imbalance"))
+        for row in depth_rows
+        if isinstance(row, dict) and row.get("levels_covered_0_5pct")
+    ]
     aligned_depth = any(
         value is not None and ((direction == "LONG" and value > 0.12) or
                                (direction == "SHORT" and value < -0.12))
