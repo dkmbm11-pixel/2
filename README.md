@@ -13,14 +13,15 @@ A standalone Windows desktop signal dashboard for BTCUSDT using public Binance S
 - Structural REST scan every 60 seconds, plus manual Refresh. Live ticks update the dashboard but do not bypass closed-candle Entry confirmation.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts when the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
-- Core public market-data endpoints work without an API key. Binance's Top Trader Account Ratio and Top Trader Position Ratio endpoints specifically require the `X-MBX-APIKEY` header; set `BINANCE_API_KEY` only when these two optional datasets are needed. No request signature or trading permission is required, and the key is never used for trading.
+- Binance API keys entered in the desktop app are encrypted with Windows DPAPI and saved outside the repository at `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\binance_api_key.dpapi`. The encrypted file is bound to the current Windows user; it is not uploaded, committed or synced to GitHub.
+- Core public market-data endpoints work without an API key. Binance's Top Trader Account Ratio and Top Trader Position Ratio endpoints use the `X-MBX-APIKEY` header; no request signature or trading permission is needed, and the key is never used for trading.
 
 ## Inputs
 Spot: closed klines (including taker-buy quote volume), 24-hour ticker and order-book snapshot.
 
 USDⓈ-M Futures: closed klines (including taker-buy quote volume), order-book snapshot, current/history open interest, funding, mark/index price, taker buy/sell ratio and global long/short account ratio.
 
-The market panel is organized into Price, Flow, Derivatives and Liquidity. It shows Spot and Futures Delta at 1M/5M/15M (1M and 5M are upgraded to live trade-stream values while fresh), Taker Buy/Sell Ratio, Mark/Index/Basis, OI changes over 5M/15M/1H, Funding, Global and Top Trader ratios, plus separate Spot/Futures best bid/ask, ±0.5% depth quantities, imbalance and spread.
+The Binance API key is stored separately from the RAM-only market data and is encrypted locally with Windows DPAPI. The market panel is organized into Price, Flow, Derivatives and Liquidity. It shows Spot and Futures Delta at 1M/5M/15M (1M and 5M are upgraded to live trade-stream values while fresh), Taker Buy/Sell Ratio, Mark/Index/Basis, OI changes over 5M/15M/1H, Funding, Global and Top Trader ratios, plus separate Spot/Futures best bid/ask, ±0.5% depth quantities, imbalance and spread.
 
 OI 15M/1H changes are calculated from 5-minute Open Interest History samples (13 points requested for an approximately one-hour comparison). Taker Ratio, Global Long/Short and (when configured) both Top Trader ratios retain 13 five-minute samples and expose current, 15M and 1H changes. Funding is compared across actual Binance funding observations; no artificial 15M/1H funding samples are generated.
 
@@ -38,9 +39,9 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 Requires Python 3.11–3.14 64-bit with Tcl/Tk enabled. The launcher installs `websocket-client` from `requirements.txt` for the public Binance WebSocket streams. No browser is required.
 
 ## Optional Top Trader API key
-Enter the Binance API key in the `BINANCE API KEY · TOP TRADER` field in the application and press `Áp dụng`. Use `Xóa key` to remove it from the running app. The key is held in RAM only and is not written to a file, database, or log; it is cleared when the app closes. The optional `BINANCE_API_KEY` Windows environment variable is also supported as an initial value.
+Enter the Binance API key in the `BINANCE API KEY · TOP TRADER` field and press `Áp dụng`. The app encrypts it with Windows DPAPI and saves it to `%LOCALAPPDATA%\\BTC_Liquidity_Hunter\\binance_api_key.dpapi`; the key is automatically decrypted for the same Windows user when the app next starts. Use `Xóa key` to remove both the in-memory key and the encrypted file. If Windows is reinstalled, the Windows user profile changes, or DPAPI cannot decrypt the file, enter the key again. The optional `BINANCE_API_KEY` environment variable remains supported as a fallback when no saved key exists.
 
-Binance requires the API key header for the Top Trader Account Ratio and Top Trader Position Ratio MARKET_DATA endpoints, but these endpoints do not require a signed request. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key.
+Top Trader Account Ratio and Position Ratio requests use the API key header but are not signed requests. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key.
 
 ## Validation
 Run: `python -m unittest self_test`
