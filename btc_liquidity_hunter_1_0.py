@@ -608,7 +608,8 @@ class LiquidityHunterApp:
             "funding": fmt_num(
                 funding.get("rate") * 100.0 if funding.get("rate") is not None else None,
                 5, "%"
-            ) + " · Δprev " + fmt_num((funding.get("change_since_previous") * 100.0) if funding.get("change_since_previous") is not None else None, 5, "%"),
+            ) + " · Δprev " + fmt_num((funding.get("change_since_previous") * 100.0) if funding.get("change_since_previous") is not None else None, 5, "%")
+            + " · Δ3 obs " + fmt_num((funding.get("change_3_observations") * 100.0) if funding.get("change_3_observations") is not None else None, 5, "%"),
             "global_long_short": ratio_display(global_ls),
             "top_trader_account": ratio_display(top_account),
             "top_trader_position": ratio_display(top_position),
@@ -671,10 +672,13 @@ class LiquidityHunterApp:
                 name.upper(), "LIVE" if live_row.get("depth_ready") else "WAIT",
                 live_row.get("depth_synced", False), live_row.get("depth_coverage", False)
             ))
-        lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
-            flow.get("spot", {}).get("sample_count_5m", 0),
-            flow.get("futures", {}).get("sample_count_5m", 0),
+        lines.append("Realtime trade samples: Spot %s 1M / %s 5M · Futures %s 1M / %s 5M" % (
+            live_markets.get("spot", {}).get("trade_count_1m", 0),
+            live_markets.get("spot", {}).get("trade_count_5m", 0),
+            live_markets.get("futures", {}).get("trade_count_1m", 0),
+            live_markets.get("futures", {}).get("trade_count_5m", 0),
         ))
+        lines.append("Funding trend is measured between Binance funding observations, not synthetic 15M/1H candles.")
         if snapshot.get("missing_required"):
             lines.append("")
             lines.append("MISSING / STALE REQUIRED DATA:")
