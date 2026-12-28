@@ -330,9 +330,13 @@ class LiquidityHunterApp:
             price = futures.get("price") or spot.get("price")
             if price is not None:
                 self._update_market_metric("price", fmt_price(price))
-            if spot.get("fresh"):
+            # Only let actual recent trade events overwrite the closed-1m-Kline
+            # fallback. bookTicker-only traffic must never turn a missing delta into +0.
+            if (spot.get("trade_fresh") and spot.get("trade_count_5m", 0) > 0
+                    and spot.get("delta_5m_quote") is not None):
                 self._update_market_metric("spot_delta", fmt_delta(spot.get("delta_5m_quote")))
-            if futures.get("fresh"):
+            if (futures.get("trade_fresh") and futures.get("trade_count_5m", 0) > 0
+                    and futures.get("delta_5m_quote") is not None):
                 self._update_market_metric("futures_delta", fmt_delta(futures.get("delta_5m_quote")))
             if live.get("fresh"):
                 self.realtime_label.configure(text="REALTIME STREAM: LIVE", fg="#4ade80")

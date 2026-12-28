@@ -5,7 +5,7 @@ from datetime import datetime
 
 from signal_engine import analyze_market, atr, ema
 from coinglass_browser import parse_visible_summary, parse_visible_wall_events
-from realtime_stream import decode_stream_message
+from realtime_stream import BinanceRealtimeStream, decode_stream_message
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -34,6 +34,39 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertEqual(row["best_bid"], 90000.0)
         self.assertEqual(row["best_ask"], 90001.0)
         self.assertEqual(row["bid_qty"], 1.2)
+
+    def test_book_ticker_does_not_make_futures_delta_fresh_without_trades(self):
+        stream = BinanceRealtimeStream()
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"bookTicker","b":"90000","B":"1.0","a":"90001","A":"0.8","E":1000000}}',
+        )
+        market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
+        self.assertTrue(market["fresh"])  # The book feed is active.
+        self.assertFalse(market["trade_fresh"])  # No aggTrade has arrived.
+        self.assertIsNone(market["delta_5m_quote"])
+        self.assertEqual(market["trade_count_5m"], 0)
+
+    def test_futures_aggtrade_produces_a_real_signed_delta(self):
+        stream = BinanceRealtimeStream()
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":false,"T":1000000}}',
+        )
+        market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
+        self.assertTrue(market["trade_fresh"])
+        self.assertEqual(market["trade_count_5m"], 1)
+        self.assertEqual(market["delta_5m_quote"], 12500.0)
+
+    def test_futures_aggtrade_seller_initiated_is_negative(self):
+        stream = BinanceRealtimeStream()
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":true,"T":1000000}}',
+        )
+        market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
+        self.assertTrue(market["trade_fresh"])
+        self.assertEqual(market["delta_5m_quote"], -12500.0)
 
     def test_invalid_stream_payload_is_ignored(self):
         self.assertIsNone(decode_stream_message("spot", "not-json"))

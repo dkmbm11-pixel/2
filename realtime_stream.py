@@ -45,8 +45,9 @@ class BinanceRealtimeStream:
         self._stop = threading.Event()
         self._threads = []
         self._apps = {}
-        self._state = {m: {"connected":False,"last_message_ms":None,"price":None,
-                           "best_bid":None,"best_ask":None,"bid_qty":None,"ask_qty":None,
+        self._state = {m: {"connected":False,"last_message_ms":None,"last_trade_ms":None,
+                           "price":None,"best_bid":None,"best_ask":None,
+                           "bid_qty":None,"ask_qty":None,
                            "trades":deque(maxlen=20000),"error":None}
                        for m in ("spot","futures")}
 
@@ -101,6 +102,8 @@ class BinanceRealtimeStream:
             state = self._state[market]
             state["last_message_ms"] = item["event_time_ms"]
             if item["kind"] == "trade":
+                # Trade freshness is tracked separately from bookTicker freshness.
+                state["last_trade_ms"] = item["event_time_ms"]
                 state["price"] = item["price"]
                 state["trades"].append((item["event_time_ms"],item["delta_quote"]))
             else:
@@ -116,11 +119,18 @@ class BinanceRealtimeStream:
                 d1 = [d for ts,d in trades if now_ms-60000 <= ts <= now_ms+2000]
                 d5 = [d for ts,d in trades if now_ms-300000 <= ts <= now_ms+2000]
                 age = now_ms-state["last_message_ms"] if state["last_message_ms"] else None
+                trade_age = now_ms-state["last_trade_ms"] if state["last_trade_ms"] else None
+                trade_fresh = trade_age is not None and -2000 <= trade_age <= 10000
                 result["markets"][market] = {
-                    "connected":bool(state["connected"]),"fresh":age is not None and age<=10000,
+                    "connected":bool(state["connected"]),
+                    "fresh":age is not None and -2000 <= age <= 10000,
+                    "trade_fresh":trade_fresh,"trade_age_ms":trade_age,
+                    "last_trade_ms":state["last_trade_ms"],
                     "age_ms":age,"price":state["price"],"best_bid":state["best_bid"],
                     "best_ask":state["best_ask"],"bid_qty":state["bid_qty"],"ask_qty":state["ask_qty"],
-                    "delta_1m_quote":sum(d1),"delta_5m_quote":sum(d5),
+                    # No trade sample is unavailable, not a real zero-delta reading.
+                    "delta_1m_quote":sum(d1) if d1 else None,
+                    "delta_5m_quote":sum(d5) if d5 else None,
                     "trade_count_1m":len(d1),"trade_count_5m":len(d5),"error":state["error"]}
         result["connected"] = all(x["connected"] for x in result["markets"].values())
         result["fresh"] = all(x["fresh"] for x in result["markets"].values())
