@@ -1,20 +1,26 @@
 # -*- coding: utf-8 -*-
 """Offline safety and logic tests for BTC Liquidity Hunter 1.0."""
 import unittest
+import time
 from pathlib import Path
 from unittest.mock import patch
 
 from market_data import BinanceMarketData
 
-from signal_engine import analyze_market, atr, ema
+from signal_engine import (
+    analyze_market, atr, ema, _flow_direction, _live_market_quality,
+    _live_trade_quality, _derivatives_trend,
+)
 from realtime_stream import (
     BinanceRealtimeStream, decode_stream_message,
     FUTURES_TRADE_STREAM_URL, FUTURES_BOOK_STREAM_URL,
+    SPOT_DEPTH_STREAM_URL, FUTURES_DEPTH_STREAM_URL,
 )
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
     bars = []
+    close_time_ms = int(time.time() * 1000) - 30_000
     for index in range(count):
         price = start + index * step
         bars.append({
@@ -23,8 +29,19 @@ def make_bars(count=80, start=50000.0, step=5.0):
             "low": price - 8.0,
             "close": price + 2.0,
             "volume": 100.0 + (index % 7),
+            "close_time_ms": close_time_ms,
         })
     return bars
+
+
+def make_ratio_history(field, value, count=13):
+    now_ms = int(time.time() * 1000)
+    start_ms = now_ms - (count - 1) * 300_000 - 60_000
+    return [
+        {field: str(value + index * 0.001), "timestamp": start_ms + index * 300_000,
+         "longAccount": "0.55", "shortAccount": "0.45"}
+        for index in range(count)
+    ]
 
 
 class RealtimeStreamTests(unittest.TestCase):
@@ -34,11 +51,14 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertEqual(buy["delta_quote"], 18000.0)
         self.assertEqual(sell["delta_quote"], -18000.0)
 
-    def test_futures_trade_and_book_use_their_official_routed_endpoints(self):
+    def test_futures_trade_book_and_depth_use_their_official_routes(self):
         self.assertIn("fstream.binance.com/market/stream?", FUTURES_TRADE_STREAM_URL)
         self.assertIn("btcusdt@aggTrade", FUTURES_TRADE_STREAM_URL)
         self.assertIn("fstream.binance.com/public/stream?", FUTURES_BOOK_STREAM_URL)
         self.assertIn("btcusdt@bookTicker", FUTURES_BOOK_STREAM_URL)
+        self.assertIn("fstream.binance.com/public/stream?", FUTURES_DEPTH_STREAM_URL)
+        self.assertIn("btcusdt@depth@100ms", FUTURES_DEPTH_STREAM_URL)
+        self.assertIn("btcusdt@depth@100ms", SPOT_DEPTH_STREAM_URL)
 
     def test_futures_book_and_trade_freshness_are_independent(self):
         stream = BinanceRealtimeStream()
@@ -119,6 +139,104 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertTrue(market["trade_fresh"])
         self.assertEqual(market["delta_5m_quote"], -12500.0)
 
+    def test_depth_diff_events_decode_sequence_fields(self):
+        spot = decode_stream_message(
+            "spot",
+            '{"data":{"e":"depthUpdate","E":1000,"U":101,"u":102,"b":[["50000","2"]],"a":[["50001","0"]]}}',
+        )
+        futures = decode_stream_message(
+            "futures",
+            '{"data":{"e":"depthUpdate","E":1000,"U":103,"u":104,"pu":102,"b":[["50000","1"]],"a":[]}}',
+        )
+        self.assertEqual(spot["first_update_id"], 101)
+        self.assertEqual(spot["final_update_id"], 102)
+        self.assertIsNone(spot["previous_update_id"])
+        self.assertEqual(futures["previous_update_id"], 102)
+        self.assertEqual(futures["final_update_id"], 104)
+
+    def test_invalid_depth_levels_are_rejected(self):
+        row = decode_stream_message(
+            "spot",
+            '{"data":{"e":"depthUpdate","E":1000,"U":1,"u":1,"b":[["NaN","2"]],"a":[]}}',
+        )
+        self.assertIsNone(row)
+
+    def test_spot_local_book_applies_diff_and_resyncs_on_sequence_gap(self):
+        stream = BinanceRealtimeStream()
+        state = stream._state["spot"]
+        state["connected_depth"] = True
+        state["depth_synced"] = True
+        state["depth_update_id"] = 100
+        state["depth_levels"] = {"bids": {50000.0: 1.0}, "asks": {50001.0: 1.0}}
+
+        stream._ingest(
+            "spot",
+            '{"data":{"e":"depthUpdate","E":1001000,"U":101,"u":101,"b":[["50000","2"]],"a":[["50001","0"]]}}',
+        )
+        self.assertTrue(state["depth_synced"])
+        self.assertEqual(state["depth_update_id"], 101)
+        self.assertEqual(state["depth_levels"]["bids"][50000.0], 2.0)
+        self.assertNotIn(50001.0, state["depth_levels"]["asks"])
+
+        with patch.object(stream, "_start_depth_sync") as resync:
+            stream._ingest(
+                "spot",
+                '{"data":{"e":"depthUpdate","E":1002000,"U":103,"u":103,"b":[],"a":[]}}',
+            )
+        self.assertFalse(state["depth_synced"])
+        self.assertEqual(state["depth_buffer"][-1]["final_update_id"], 103)
+        resync.assert_called_once_with("spot", preserve_buffer=True)
+
+    def test_futures_local_book_requires_previous_update_id_chain(self):
+        stream = BinanceRealtimeStream()
+        state = stream._state["futures"]
+        state["connected_depth"] = True
+        state["depth_synced"] = True
+        state["depth_update_id"] = 200
+        state["depth_levels"] = {"bids": {50000.0: 1.0}, "asks": {50001.0: 1.0}}
+
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"depthUpdate","E":1001000,"U":201,"u":202,"pu":200,"b":[["50000","3"]],"a":[]}}',
+        )
+        self.assertTrue(state["depth_synced"])
+        self.assertEqual(state["depth_update_id"], 202)
+        self.assertEqual(state["depth_levels"]["bids"][50000.0], 3.0)
+
+        with patch.object(stream, "_start_depth_sync") as resync:
+            stream._ingest(
+                "futures",
+                '{"data":{"e":"depthUpdate","E":1002000,"U":203,"u":204,"pu":199,"b":[],"a":[]}}',
+            )
+        self.assertFalse(state["depth_synced"])
+        resync.assert_called_once_with("futures", preserve_buffer=True)
+
+    def test_depth_snapshot_is_ready_only_when_synced_fresh_and_covering_half_percent(self):
+        stream = BinanceRealtimeStream()
+        state = stream._state["spot"]
+        state["connected_trade"] = True
+        state["connected_book"] = True
+        state["connected_depth"] = True
+        state["last_depth_ms"] = 1_000_000
+        state["last_book_ms"] = 1_000_000
+        state["depth_synced"] = True
+        state["depth_update_id"] = 55
+        state["depth_levels"] = {
+            "bids": {49700.0: 1.0, 49900.0: 1.0, 50000.0: 1.0},
+            "asks": {50001.0: 1.0, 50100.0: 1.0, 50300.0: 1.0},
+        }
+        # Other market must also have a valid depth book for global readiness.
+        other = stream._state["futures"]
+        other["connected_depth"] = True
+        other["last_depth_ms"] = 1_000_000
+        other["depth_synced"] = True
+        other["depth_update_id"] = 55
+        other["depth_levels"] = dict(state["depth_levels"])
+        result = stream.snapshot(now_ms=1_000_000)
+        self.assertTrue(result["markets"]["spot"]["depth_ready"])
+        self.assertTrue(result["markets"]["spot"]["depth_coverage"])
+        self.assertTrue(result["depth_ready"])
+
     def test_invalid_stream_payload_is_ignored(self):
         self.assertIsNone(decode_stream_message("spot", "not-json"))
 
@@ -138,6 +256,64 @@ class EngineTests(unittest.TestCase):
             "flow": {},
         })
         self.assertEqual(result["decision"], "WAIT")
+
+    def test_realtime_delta_is_used_instead_of_kline_fallback(self):
+        snapshot = {
+            "flow": {
+                "spot": {"delta_5m_quote": -1000, "current": {"delta_quote": -500}},
+                "futures": {"delta_5m_quote": -2000, "current": {"delta_quote": -800}},
+            },
+            "realtime": {"markets": {}},
+        }
+        for name, delta in (("spot", 5000.0), ("futures", 8000.0)):
+            snapshot["realtime"]["markets"][name] = {
+                "trade_connected": True, "trade_fresh": True,
+                "trade_count_1m": 6, "trade_count_5m": 20,
+                "delta_1m_quote": delta / 5, "delta_5m_quote": delta,
+            }
+        result = _flow_direction(snapshot, "LONG")
+        self.assertEqual(result["spot_delta"], 5000.0)
+        self.assertEqual(result["futures_delta"], 8000.0)
+        self.assertTrue(result["realtime_ready"])
+        self.assertTrue(result["confirmed"])
+
+    def test_entry_quality_gate_rejects_stale_trade_or_unsynced_depth(self):
+        snapshot = {"realtime": {"markets": {}}}
+        for name in ("spot", "futures"):
+            snapshot["realtime"]["markets"][name] = {
+                "trade_connected": True, "trade_fresh": True,
+                "trade_count_1m": 5, "trade_count_5m": 15,
+                "delta_1m_quote": 10.0, "delta_5m_quote": 20.0,
+                "book_connected": True, "book_fresh": True,
+                "depth_connected": True, "depth_fresh": True,
+                "depth_synced": False, "depth_coverage": False,
+            }
+        self.assertTrue(_live_trade_quality(snapshot)["ok"])
+        depth_quality = _live_market_quality(snapshot)
+        self.assertFalse(depth_quality["ok"])
+        self.assertTrue(any("not sequence-synced" in issue for issue in depth_quality["issues"]))
+
+        for name in ("spot", "futures"):
+            snapshot["realtime"]["markets"][name]["depth_synced"] = True
+            snapshot["realtime"]["markets"][name]["depth_coverage"] = True
+        self.assertTrue(_live_market_quality(snapshot)["ok"])
+
+    def test_derivatives_trend_uses_oi_taker_global_top_trader_and_funding_history(self):
+        snapshot = {
+            "open_interest": {"change_5m_pct": 0.2, "change_15m_pct": 0.3, "change_1h_pct": 0.5},
+            "taker_ratio": {"buySellRatio": "1.1", "change_15m_pct": 0.5, "change_1h_pct": 1.0},
+            "global_long_short": {"longShortRatio": "1.2", "change_15m_pct": 0.3, "change_1h_pct": 0.8},
+            "top_trader_account": {"longShortRatio": "1.1", "change_15m_pct": 0.2, "change_1h_pct": 0.4},
+            "top_trader_position": {"longShortRatio": "1.3", "change_15m_pct": 0.4, "change_1h_pct": 0.7},
+            "funding": {"rate": 0.0001, "change_since_previous": 0.00001,
+                        "change_3_observations": 0.00002},
+        }
+        trend = _derivatives_trend(snapshot, "LONG", "BREAKOUT")
+        self.assertTrue(trend["taker_aligned"])
+        self.assertTrue(trend["global_aligned"])
+        self.assertTrue(trend["top_account_aligned"])
+        self.assertTrue(trend["top_position_aligned"])
+        self.assertGreaterEqual(trend["score"], 5)
 
     def test_no_entry_without_confirmed_flow(self):
         bars = make_bars()
@@ -195,8 +371,10 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         if path == "/fapi/v1/openInterest":
             return {"openInterest": "100"}
         if path == "/futures/data/openInterestHist":
+            now_ms = int(time.time() * 1000)
+            start_ms = now_ms - 12 * 300_000 - 60_000
             return [
-                {"sumOpenInterest": str(100 + index), "timestamp": index * 300000}
+                {"sumOpenInterest": str(100 + index), "timestamp": start_ms + index * 300_000}
                 for index in range(13)
             ]
         if path == "/fapi/v1/premiumIndex":
@@ -207,15 +385,20 @@ class BinanceTopTraderApiTests(unittest.TestCase):
                 "nextFundingTime": 0,
             }
         if path == "/futures/data/topLongShortAccountRatio":
-            return [{"longShortRatio": "1.2", "longAccount": "0.55", "shortAccount": "0.45"}]
+            return make_ratio_history("longShortRatio", 1.2)
         if path == "/futures/data/topLongShortPositionRatio":
-            return [{"longShortRatio": "1.3", "longAccount": "0.57", "shortAccount": "0.43"}]
-        if path in (
-            "/fapi/v1/fundingRate",
-            "/futures/data/takerlongshortRatio",
-            "/futures/data/globalLongShortAccountRatio",
-        ):
-            return [{"fundingRate": "0.0001", "buySellRatio": "1.0", "longShortRatio": "1.0"}]
+            return make_ratio_history("longShortRatio", 1.3)
+        if path == "/futures/data/takerlongshortRatio":
+            return make_ratio_history("buySellRatio", 1.0)
+        if path == "/futures/data/globalLongShortAccountRatio":
+            return make_ratio_history("longShortRatio", 1.0)
+        if path == "/fapi/v1/fundingRate":
+            now_ms = int(time.time() * 1000)
+            return [
+                {"fundingTime": now_ms - (5 - index) * 28_800_000,
+                 "fundingRate": str(0.0001 + index * 0.00001)}
+                for index in range(6)
+            ]
         return []
 
     def _fetch_with_mocked_apis(self, api_key=None):
@@ -261,6 +444,11 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["depth"]["spot"]["imbalance"], 1 / 3, places=6)
         self.assertAlmostEqual(snapshot["depth"]["spot"]["spread_pct"], (1 / 50000.5) * 100, places=8)
         self.assertIn("/futures/data/openInterestHist", paths)
+        self.assertTrue(snapshot["critical_ok"], snapshot["missing_required"])
+        self.assertEqual(snapshot["taker_ratio"]["sample_count"], 13)
+        self.assertEqual(snapshot["global_long_short"]["sample_count"], 13)
+        self.assertAlmostEqual(snapshot["funding"]["change_3_observations"], 0.00003, places=8)
+        self.assertTrue(snapshot["data_quality"]["ok"])
 
     def test_api_key_can_be_set_and_cleared_at_runtime(self):
         collector = BinanceMarketData()
