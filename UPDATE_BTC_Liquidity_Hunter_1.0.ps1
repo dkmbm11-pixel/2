@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 $root=(Get-Location).Path
+Write-Host ('Target install folder: '+$root) -ForegroundColor Cyan
 $repo='dkmbm11-pixel/2'
 $files=@(
   @{Name='Binance realtime WebSocket stream';File='realtime_stream.py';Markers=@('class BinanceRealtimeStream','SPOT_STREAM_URL','def decode_stream_message')},
@@ -43,6 +44,13 @@ try {
     if(-not (Test-Path -LiteralPath $temp) -or (Get-Item -LiteralPath $temp).Length -le 0){ throw ('Empty download: '+$item.File) }
     $source=[IO.File]::ReadAllText($temp)
     foreach($marker in $item.Markers){ if(-not $source.Contains($marker)){ throw ($item.File+' source validation failed: '+$marker) } }
+    if($item.File -eq 'btc_liquidity_hunter_1_0.py'){
+      foreach($forbidden in @('coinglass','coinglass.com','CoinGlassBrowserFeed','webbrowser','subprocess.Popen','LiquidityHeatmap/BTC')){
+        if($source.IndexOf($forbidden,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+          throw ('Desktop application still contains retired CoinGlass/browser code: '+$forbidden)
+        }
+      }
+    }
     $staged.Add([pscustomobject]@{Item=$item;Temp=$temp;Target=$target;Backup=$backup;HadOriginal=(Test-Path -LiteralPath $target)})
     Write-Host ($item.Name+' source validation passed') -ForegroundColor Green
   }
@@ -53,6 +61,13 @@ try {
     foreach($entry in $staged){
       $installed=[IO.File]::ReadAllText($entry.Target)
       foreach($marker in $entry.Item.Markers){ if(-not $installed.Contains($marker)){ throw ($entry.Item.File+' installed validation failed: '+$marker) } }
+      if($entry.Item.File -eq 'btc_liquidity_hunter_1_0.py'){
+        foreach($forbidden in @('coinglass','coinglass.com','CoinGlassBrowserFeed','webbrowser','subprocess.Popen','LiquidityHeatmap/BTC')){
+          if($installed.IndexOf($forbidden,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+            throw ('Installed desktop application still contains retired CoinGlass/browser code: '+$forbidden)
+          }
+        }
+      }
     }
   } catch {
     foreach($entry in $staged){
@@ -61,8 +76,25 @@ try {
     }
     throw
   }
+  # Stop only Chromium processes launched with the retired dedicated CoinGlass profile.
+  # Do not close the user's normal Chrome/Edge windows or unrelated browser sessions.
+  $legacyBrowserProcesses=@(Get-CimInstance Win32_Process | Where-Object {
+    $_.Name -in @('chrome.exe','msedge.exe','chromium.exe') -and
+    $_.CommandLine -and
+    $_.CommandLine.IndexOf('coinglass_browser_profile',[StringComparison]::OrdinalIgnoreCase) -ge 0
+  })
+  foreach($browserProcess in $legacyBrowserProcesses){
+    try {
+      Stop-Process -Id $browserProcess.ProcessId -Force -ErrorAction Stop
+      Write-Host ('Closed obsolete CoinGlass browser process PID '+$browserProcess.ProcessId) -ForegroundColor Green
+    } catch {
+      Write-Warning ('Could not close old CoinGlass browser PID '+$browserProcess.ProcessId+': '+$_.Exception.Message)
+    }
+  }
+  if($legacyBrowserProcesses.Count -gt 0){ Start-Sleep -Milliseconds 700 }
+
   # Remove obsolete CoinGlass browser integration and its dedicated local browser profile.
-  $obsoletePath=Join-Path $root 'coinglass_browser.py'
+    $obsoletePath=Join-Path $root 'coinglass_browser.py'
   if(Test-Path -LiteralPath $obsoletePath){
     Remove-Item -LiteralPath $obsoletePath -Force
     Write-Host 'Removed obsolete CoinGlass browser integration.' -ForegroundColor Green

@@ -199,5 +199,31 @@ class UpdaterTests(unittest.TestCase):
             self.assertIn(marker, readme)
 
 
+    def test_desktop_app_has_no_coinglass_ui_or_browser_launcher(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        launcher = (root / "START_BTC_Liquidity_Hunter_1.0.bat").read_text(encoding="utf-8").lower()
+
+        for forbidden in (
+            "coinglass",
+            "coinglass.com",
+            "coinglassbrowserfeed",
+            "liquidationheatmap/btc",
+            "webbrowser",
+            "subprocess.popen",
+        ):
+            self.assertNotIn(forbidden, app.lower())
+        self.assertNotIn("coinglass", launcher)
+
+    def test_updater_closes_only_the_retired_coinglass_browser_profile(self):
+        root = Path(__file__).resolve().parent
+        updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+
+        self.assertIn("coinglass_browser_profile", updater)
+        self.assertIn("Stop-Process -Id", updater)
+        self.assertIn("Target install folder:", updater)
+        self.assertIn("Desktop application still contains retired CoinGlass/browser code", updater)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
