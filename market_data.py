@@ -44,6 +44,10 @@ class BinanceMarketData:
     def __init__(self, api_key=None):
         self.api_key = (api_key or os.environ.get("BINANCE_API_KEY", "")).strip()
 
+    def set_api_key(self, api_key):
+        """Set or clear the optional Binance key in RAM; never persist it."""
+        self.api_key = (api_key or "").strip()
+
     def _request_json(self, base, path, params=None, api_key=False):
         query = urlencode(params or {})
         url = base.rstrip("/") + path

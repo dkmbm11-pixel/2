@@ -231,6 +231,13 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         }
         return snapshot, paths, calls
 
+    def test_api_key_can_be_set_and_cleared_at_runtime(self):
+        collector = BinanceMarketData()
+        collector.set_api_key("  read-only-test-key  ")
+        self.assertEqual(collector.api_key, "read-only-test-key")
+        collector.set_api_key("")
+        self.assertEqual(collector.api_key, "")
+
     def test_top_trader_endpoints_are_not_called_without_api_key(self):
         snapshot, paths, _ = self._fetch_with_mocked_apis()
         self.assertNotIn("/futures/data/topLongShortAccountRatio", paths)
@@ -276,6 +283,17 @@ class UpdaterTests(unittest.TestCase):
         ):
             self.assertIn(marker, readme)
 
+
+    def test_app_contains_masked_runtime_api_key_controls(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        readme = (root / "README.md").read_text(encoding="utf-8").lower()
+        self.assertIn("BINANCE API KEY", app)
+        self.assertIn('show="*"', app)
+        self.assertIn("def _apply_api_key", app)
+        self.assertIn("def _clear_api_key", app)
+        self.assertIn("set_api_key(key)", app)
+        self.assertIn("held in ram only", readme)
 
     def test_desktop_app_has_no_coinglass_ui_or_browser_launcher(self):
         root = Path(__file__).resolve().parent

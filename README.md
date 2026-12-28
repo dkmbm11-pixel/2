@@ -31,7 +31,9 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 Requires Python 3.11–3.14 64-bit with Tcl/Tk enabled. The launcher installs `websocket-client` from `requirements.txt` for the public Binance WebSocket streams. No browser is required.
 
 ## Optional Top Trader API key
-To load Top Trader Account Ratio and Top Trader Position Ratio, set `BINANCE_API_KEY` in the Windows environment before launching. Binance requires the API key header for these two MARKET_DATA endpoints, but they do not require a signed request. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key. The application never persists the key.
+Enter the Binance API key in the `BINANCE API KEY · TOP TRADER` field in the application and press `Áp dụng`. Use `Xóa key` to remove it from the running app. The key is held in RAM only and is not written to a file, database, or log; it is cleared when the app closes. The optional `BINANCE_API_KEY` Windows environment variable is also supported as an initial value.
+
+Binance requires the API key header for the Top Trader Account Ratio and Top Trader Position Ratio MARKET_DATA endpoints, but these endpoints do not require a signed request. Use a key with no trading or withdrawal permissions. All other listed public market-data endpoints continue to work without this key.
 
 ## Validation
 Run: `python -m unittest self_test`

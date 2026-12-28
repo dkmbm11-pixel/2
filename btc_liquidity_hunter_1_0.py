@@ -57,6 +57,7 @@ class LiquidityHunterApp:
         self.root.minsize(980, 680)
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
+        self.api_key_visible = False
         self.realtime = BinanceRealtimeStream()
         self.realtime.start()
         self.scan_running = False
@@ -113,6 +114,37 @@ class LiquidityHunterApp:
                  bg="#101722", fg="#90a3b8", font=("Segoe UI", 8)).pack(side="right")
         self.auto_trade_button = ttk.Button(controls, text="Auto Trade OFF", state="disabled")
         self.auto_trade_button.pack(side="right", padx=(0, 10))
+
+        api_panel = tk.Frame(self.root, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        api_panel.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(api_panel, text="BINANCE API KEY · TOP TRADER",
+                 bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")).pack(
+                     side="left", padx=(9, 7), pady=7
+                 )
+        self.api_key_var = tk.StringVar(value=self.market_data.api_key)
+        self.api_key_entry = ttk.Entry(
+            api_panel, textvariable=self.api_key_var, width=42, show="*"
+        )
+        self.api_key_entry.pack(side="left", padx=(0, 6), pady=5)
+        self.api_key_entry.bind("<Return>", lambda _event: self._apply_api_key())
+        self.api_key_reveal_button = ttk.Button(
+            api_panel, text="Hiện", width=5, command=self._toggle_api_key_visibility
+        )
+        self.api_key_reveal_button.pack(side="left", padx=(0, 5), pady=5)
+        self.api_key_apply_button = ttk.Button(
+            api_panel, text="Áp dụng", command=self._apply_api_key
+        )
+        self.api_key_apply_button.pack(side="left", padx=(0, 5), pady=5)
+        self.api_key_clear_button = ttk.Button(
+            api_panel, text="Xóa key", command=self._clear_api_key
+        )
+        self.api_key_clear_button.pack(side="left", padx=(0, 8), pady=5)
+        key_status = "Đã nạp key từ môi trường" if self.market_data.api_key else "Chưa nhập key · Top Trader không khả dụng"
+        self.api_key_status = tk.Label(
+            api_panel, text=key_status, bg="#172231", fg="#93a7bd",
+            font=("Segoe UI", 8)
+        )
+        self.api_key_status.pack(side="left", padx=(2, 8), pady=5)
 
         self.signal_card = tk.Frame(self.root, bg="#172231", highlightbackground="#314357",
                                     highlightthickness=1)
@@ -203,6 +235,46 @@ class LiquidityHunterApp:
                                         font=("Segoe UI", 8))
         self.last_scan_label.pack(side="right")
 
+    def _toggle_api_key_visibility(self):
+        self.api_key_visible = not self.api_key_visible
+        self.api_key_entry.configure(show="" if self.api_key_visible else "*")
+        self.api_key_reveal_button.configure(
+            text="Ẩn" if self.api_key_visible else "Hiện"
+        )
+
+    def _apply_api_key(self):
+        if self.scan_running:
+            self.api_key_status.configure(
+                text="Đợi lượt quét hiện tại xong rồi áp dụng",
+                fg="#fbbf24",
+            )
+            return
+        key = self.api_key_var.get().strip()
+        if not key:
+            self._clear_api_key()
+            return
+        self.market_data.set_api_key(key)
+        self.api_key_status.configure(
+            text="Đã nhập key trong RAM · đang kiểm tra Top Trader",
+            fg="#fbbf24",
+        )
+        self.request_scan("Áp dụng Binance API key")
+
+    def _clear_api_key(self):
+        if self.scan_running:
+            self.api_key_status.configure(
+                text="Đợi lượt quét hiện tại xong rồi xóa key",
+                fg="#fbbf24",
+            )
+            return
+        self.api_key_var.set("")
+        self.market_data.set_api_key("")
+        self.api_key_status.configure(
+            text="Đã xóa key khỏi RAM · Top Trader không khả dụng",
+            fg="#93a7bd",
+        )
+        self.request_scan("Xóa Binance API key")
+
     def _update_market_metric(self, key, value):
         item = self._market_metric_items.get(key)
         label = self.market_metric_labels.get(key, key)
@@ -269,6 +341,8 @@ class LiquidityHunterApp:
             self.refresh_button.configure(text="↻  Refresh đã xếp hàng")
             return
         self.scan_running = True
+        self.api_key_apply_button.configure(state="disabled")
+        self.api_key_clear_button.configure(state="disabled")
         self.refresh_button.configure(text="↻  Đang quét...")
         self._set_status("ĐANG QUÉT — " + source)
         worker = threading.Thread(target=self._scan_worker, args=(source,), daemon=True)
@@ -289,6 +363,8 @@ class LiquidityHunterApp:
 
     def _scan_finished(self, source, snapshot, analysis, error):
         self.scan_running = False
+        self.api_key_apply_button.configure(state="normal")
+        self.api_key_clear_button.configure(state="normal")
         self.refresh_button.configure(text="↻  Refresh ngay")
         self.scan_count += 1
         if error:
@@ -299,6 +375,23 @@ class LiquidityHunterApp:
             analysis = analyze_market(snapshot)
             self.last_snapshot = snapshot
             self.last_analysis = analysis
+            if snapshot.get("api_key_configured"):
+                trader_count = sum(bool(snapshot.get(key)) for key in (
+                    "top_trader_account", "top_trader_position"
+                ))
+                if trader_count == 2:
+                    key_status = "API key hợp lệ · đã tải đủ 2 dữ liệu Top Trader"
+                    key_color = "#4ade80"
+                elif trader_count == 1:
+                    key_status = "Key đã kết nối · Top Trader chỉ tải được một phần"
+                    key_color = "#fbbf24"
+                else:
+                    key_status = "Đã nhập key nhưng Top Trader chưa tải được · kiểm tra API warning"
+                    key_color = "#fb7185"
+            else:
+                key_status = "Chưa nhập key · Top Trader không khả dụng"
+                key_color = "#93a7bd"
+            self.api_key_status.configure(text=key_status, fg=key_color)
             self._render(snapshot, analysis)
             if snapshot.get("critical_ok"):
                 self._set_status("BINANCE DATA OK", good=True)
