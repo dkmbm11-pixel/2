@@ -3,6 +3,7 @@
 import unittest
 
 from signal_engine import analyze_market, atr, ema
+from coinglass_browser import parse_visible_summary
 
 
 def make_bars(count=80, start=50000.0, step=5.0):
@@ -51,6 +52,22 @@ class EngineTests(unittest.TestCase):
         }
         result = analyze_market(snapshot)
         self.assertNotEqual(result["decision"], "ENTRY READY")
+
+    def test_coinglass_visible_summary_extracts_metrics(self):
+        body = """BTC Orderbook Heatmap\nLast price · Binance Perp\n91,234.50\n+0.15%\nBid depth · 1% below\n$123.4M\nAsk depth · 1% above\n$98.2M\nImbalance · ±1%\n-11.4%\nLargest bid wall\n90,800\n$25.0M\nLargest ask wall\n92,100\n$30.5M"""
+        result = parse_visible_summary(body)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["last_price"], 91234.5)
+        self.assertEqual(result["bid_depth"], 123400000.0)
+        self.assertEqual(result["ask_depth"], 98200000.0)
+        self.assertEqual(result["imbalance_pct"], -11.4)
+        self.assertEqual(result["largest_bid_wall_price"], 90800.0)
+        self.assertEqual(result["largest_ask_wall_size"], 30500000.0)
+
+    def test_coinglass_loading_page_does_not_invent_values(self):
+        result = parse_visible_summary("BTC Orderbook Heatmap\\nConnecting\\nLoading…")
+        self.assertFalse(result["available"])
+        self.assertIsNone(result["imbalance_pct"])
 
     def test_output_contains_both_sides_and_engine_version(self):
         result = analyze_market({"critical_ok": False, "spot_klines": {}, "futures_klines": {}, "flow": {}})

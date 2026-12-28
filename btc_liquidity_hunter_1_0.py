@@ -11,6 +11,7 @@ from tkinter import ttk, messagebox
 from datetime import datetime, timezone
 
 from market_data import BinanceMarketData
+from coinglass_browser import CoinGlassBrowserFeed
 from signal_engine import analyze_market
 
 
@@ -56,6 +57,7 @@ class LiquidityHunterApp:
         self.root.minsize(980, 700)
         self.root.configure(bg="#101722")
         self.market_data = BinanceMarketData()
+        self.coinglass = CoinGlassBrowserFeed()
         self.scan_running = False
         self.refresh_queued = False
         self.auto_scan = tk.BooleanVar(value=True)
@@ -65,7 +67,7 @@ class LiquidityHunterApp:
         self._timer_id = None
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
-        self._set_status("Đang khởi tạo — chỉ sử dụng Binance API, không có database.")
+        self._set_status("Đang khởi tạo — Binance API + CoinGlass browser, không lưu database.")
         self.request_scan("Khởi động")
         self._schedule_next_scan()
 
@@ -88,7 +90,7 @@ class LiquidityHunterApp:
         header.pack(fill="x", padx=20, pady=(18, 10))
         tk.Label(header, text="BTC LIQUIDITY HUNTER", bg="#101722", fg="#f1f5f9",
                  font=("Segoe UI", 20, "bold")).pack(side="left")
-        tk.Label(header, text="1.0  |  BINANCE SPOT + USD-M FUTURES",
+        tk.Label(header, text="1.0  |  BINANCE + COINGLASS BTC ORDERBOOK",
                  bg="#101722", fg="#8fa4bb", font=("Segoe UI", 9, "bold")).pack(side="left", padx=15, pady=(9, 0))
         self.status_label = tk.Label(header, text="ĐANG KẾT NỐI", bg="#243448", fg="#dce6f2",
                                      font=("Segoe UI", 9, "bold"), padx=12, pady=7)
@@ -98,6 +100,7 @@ class LiquidityHunterApp:
         controls.pack(fill="x", padx=20, pady=(0, 12))
         self.refresh_button = ttk.Button(controls, text="↻  Refresh ngay", command=self._manual_refresh)
         self.refresh_button.pack(side="left")
+        ttk.Button(controls, text="Mở CoinGlass", command=self._open_coinglass).pack(side="left", padx=(8, 0))
         ttk.Checkbutton(controls, text="Tự động quét mỗi 1 phút", variable=self.auto_scan, command=self._toggle_auto_scan).pack(side="left", padx=18)
         self.auto_trade_button = ttk.Button(controls, text="Auto Trade: DISABLED", state="disabled")
         self.auto_trade_button.pack(side="right")
@@ -127,10 +130,11 @@ class LiquidityHunterApp:
             ("price", "BTC PRICE"), ("change", "24H CHANGE"),
             ("spot_delta", "SPOT DELTA 5M"), ("futures_delta", "FUTURES DELTA 5M"),
             ("oi", "OPEN INTEREST"), ("funding", "FUNDING RATE"),
-            ("long_short", "GLOBAL LONG/SHORT"), ("book", "DEPTH IMBALANCE"),
+            ("long_short", "GLOBAL LONG/SHORT"), ("book", "BINANCE DEPTH IMBALANCE"),
+            ("cg_imbalance", "COINGLASS IMBALANCE ±1%"),
         ]
         for index, (key, label) in enumerate(metric_names):
-            r, c = divmod(index, 4)
+            r, c = divmod(index, 3)
             card = tk.Frame(metrics, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
             card.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
             tk.Label(card, text=label, bg="#172231", fg="#8fa4bb",
@@ -139,7 +143,7 @@ class LiquidityHunterApp:
             self.metric_vars[key] = var
             tk.Label(card, textvariable=var, bg="#172231", fg="#f0f5fb",
                      font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=11, pady=(0, 10))
-        for column in range(4):
+        for column in range(3):
             metrics.grid_columnconfigure(column, weight=1)
 
         lower = tk.Frame(self.root, bg="#101722")
@@ -165,7 +169,7 @@ class LiquidityHunterApp:
 
         footer = tk.Frame(self.root, bg="#101722")
         footer.pack(fill="x", padx=20, pady=(0, 12))
-        self.footer_label = tk.Label(footer, text="Không sử dụng Heatmap · Không ghi file · Không database · RAM-only",
+        self.footer_label = tk.Label(footer, text="CoinGlass LIVE · Không lưu snapshot · Không database · RAM-only",
                                      bg="#101722", fg="#71869d", font=("Segoe UI", 8))
         self.footer_label.pack(side="left")
         self.last_scan_label = tk.Label(footer, text="Chưa quét", bg="#101722", fg="#71869d",
@@ -181,6 +185,19 @@ class LiquidityHunterApp:
 
     def _manual_refresh(self):
         self.request_scan("Refresh thủ công")
+
+    def _open_coinglass(self):
+        def worker():
+            result = self.coinglass.open_page()
+            self.root.after(0, self._coinglass_opened, result)
+        threading.Thread(target=worker, name="Open-CoinGlass", daemon=True).start()
+
+    def _coinglass_opened(self, result):
+        if result.get("ok"):
+            self._set_status("COINGLASS PAGE ĐÃ MỞ", good=True)
+        else:
+            self._set_status("KHÔNG MỞ ĐƯỢC COINGLASS")
+            self._write_data_text(str(result.get("error", "Không rõ lỗi")))
 
     def request_scan(self, source):
         if self.scan_running:
@@ -200,6 +217,8 @@ class LiquidityHunterApp:
         error = None
         try:
             snapshot = self.market_data.fetch_snapshot()
+            # CoinGlass is optional context: Binance scans remain usable if the browser is unavailable.
+            snapshot["coinglass"] = self.coinglass.snapshot()
             analysis = analyze_market(snapshot)
         except Exception as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
@@ -217,7 +236,13 @@ class LiquidityHunterApp:
             self.last_snapshot = snapshot
             self.last_analysis = analysis
             self._render(snapshot, analysis)
-            self._set_status("DỮ LIỆU ĐÃ CẬP NHẬT" if snapshot.get("critical_ok") else "DỮ LIỆU CHƯA ĐỦ", good=bool(snapshot.get("critical_ok")))
+            cg = snapshot.get("coinglass", {})
+            if snapshot.get("critical_ok") and cg.get("available"):
+                self._set_status("BINANCE + COINGLASS LIVE", good=True)
+            elif snapshot.get("critical_ok"):
+                self._set_status("BINANCE OK · COINGLASS CHƯA CÓ SỐ LIỆU")
+            else:
+                self._set_status("BINANCE DATA CHƯA ĐỦ")
         self.last_scan_label.configure(text="Lượt %d · %s" % (
             self.scan_count, datetime.now().strftime("%H:%M:%S")
         ))
@@ -296,6 +321,7 @@ class LiquidityHunterApp:
             "funding": fmt_num((funding.get("rate") * 100.0) if funding.get("rate") is not None else None, 5, "%"),
             "long_short": fmt_num(ls.get("longShortRatio"), 3, "x"),
             "book": fmt_num(depth_avg, 3),
+            "cg_imbalance": fmt_num(snapshot.get("coinglass", {}).get("imbalance_pct"), 2, "%"),
         }
         for key, value in values.items():
             self.metric_vars[key].set(value)
@@ -323,6 +349,23 @@ class LiquidityHunterApp:
         lines.append("Required datasets: " + ("OK" if snapshot.get("critical_ok") else "PARTIAL"))
         lines.append("API key: " + ("configured (optional Top Trader)" if snapshot.get("api_key_configured") else "not set (public endpoints only)"))
         lines.append("Flow source: closed 1M Kline taker-buy quote volume")
+        cg = snapshot.get("coinglass", {})
+        lines.append("")
+        lines.append("COINGLASS BTC ORDERBOOK PAGE:")
+        lines.append("Connection: " + ("connected" if cg.get("connected") else "not connected"))
+        lines.append("Visible metrics: " + ("available" if cg.get("available") else "not available"))
+        if cg.get("available"):
+            lines.append("CoinGlass price: " + fmt_price(cg.get("last_price")))
+            lines.append("Bid depth ±1%: " + fmt_num(cg.get("bid_depth"), 2, " USD"))
+            lines.append("Ask depth ±1%: " + fmt_num(cg.get("ask_depth"), 2, " USD"))
+            lines.append("Orderbook imbalance: " + fmt_num(cg.get("imbalance_pct"), 2, "%"))
+            lines.append("Largest bid wall: price " + fmt_price(cg.get("largest_bid_wall_price")) + " · size " + fmt_num(cg.get("largest_bid_wall_size"), 2, " USD"))
+            lines.append("Largest ask wall: price " + fmt_price(cg.get("largest_ask_wall_price")) + " · size " + fmt_num(cg.get("largest_ask_wall_size"), 2, " USD"))
+        lines.append("WebSocket frames observed: %s · connections: %s" % (cg.get("websocket_frame_count", 0), cg.get("websocket_connections", 0)))
+        lines.append("Use: context only; not scored and not an Entry trigger.")
+        lines.append("Limit: current UI summary only; raw book levels and Filled/Pulled wall events are not decoded yet.")
+        if cg.get("error"):
+            lines.append("CoinGlass status: " + str(cg.get("error"))[:220])
         lines.append("Closed 1M bars in window: Spot %s/5 · Futures %s/5" % (
             flow.get("spot", {}).get("sample_count_5m", 0),
             flow.get("futures", {}).get("sample_count_5m", 0),
@@ -354,6 +397,7 @@ class LiquidityHunterApp:
         self.data_text.configure(state="disabled")
 
     def _close(self):
+        self.coinglass.close_connection()
         self.root.destroy()
 
 

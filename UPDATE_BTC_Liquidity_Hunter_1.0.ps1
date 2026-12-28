@@ -5,13 +5,15 @@ $ProgressPreference='SilentlyContinue'
 $root=(Get-Location).Path
 $repo='dkmbm11-pixel/2'
 $files=@(
+  @{Name='CoinGlass browser feed';File='coinglass_browser.py';Markers=@('class CoinGlassBrowserFeed','COINGLASS_URL =','def parse_visible_summary')},
   @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
-  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
-  @{Name='Offline self-test';File='self_test.py';Markers=@('class EngineTests','test_incomplete_snapshot_never_emits_entry')},
-  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','Heatmap: OFF')},
+  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from coinglass_browser import CoinGlassBrowserFeed','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
+  @{Name='Offline self-test';File='self_test.py';Markers=@('class EngineTests','test_incomplete_snapshot_never_emits_entry','test_coinglass_visible_summary_extracts_metrics')},
+  @{Name='README';File='README.md';Markers=@('LiquidityHeatmap/BTC','CoinGlass values are read from the visible')},
+  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','coinglass_browser','LiquidityHeatmap/BTC')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
-  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','Market data collector')}
+  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','CoinGlass browser feed','coinglass_browser.py')}
 )
 $running=@(Get-CimInstance Win32_Process | Where-Object {
   $_.Name -in @('python.exe','pythonw.exe','py.exe') -and $_.CommandLine -and

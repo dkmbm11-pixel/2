@@ -47,11 +47,12 @@ echo              BTC LIQUIDITY HUNTER 1.0
 echo ============================================================
 echo Python: %PYEXE%
 "%PYEXE%" --version || goto :fail
-"%PYEXE%" -c "import tkinter; import urllib.request; print('Tkinter and network libraries OK')" || goto :fail
+"%PYEXE%" -c "import tkinter; import urllib.request; import coinglass_browser; print('Tkinter, network and CoinGlass connector OK')" || goto :fail
 "%PYEXE%" -m unittest self_test || goto :fail
 echo.
-echo Starting public-data Signal Mode...
-echo Heatmap: OFF   Database: NONE   Auto Trade: DISABLED
+echo Starting Signal Mode with Binance API + CoinGlass BTC Orderbook page...
+echo CoinGlass page: https://www.coinglass.com/LiquidityHeatmap/BTC
+echo Market snapshots: RAM-only   Database: NONE   Auto Trade: DISABLED
 echo.
 "%PYEXE%" "%APP%"
 set "APP_EXIT=%ERRORLEVEL%"

@@ -185,6 +185,10 @@ def _score_direction(snapshot, direction, bias):
     micro = _micro_break(one, direction)
     has_event = bool(sweep or breakout or absorb)
     reasons = []
+    cg = snapshot.get("coinglass") or {}
+    cg_imbalance = _num(cg.get("imbalance_pct")) if cg.get("available") else None
+    if cg_imbalance is not None:
+        reasons.append("CoinGlass orderbook imbalance %+.1f%% (context only; not scored)" % cg_imbalance)
     score = 0
     components = {}
 

@@ -1,17 +1,21 @@
 # BTC Liquidity Hunter 1.0
 
-A standalone Windows desktop signal dashboard for BTCUSDT using public Binance Spot and USD-M Futures numerical market data.
+A standalone Windows desktop signal dashboard for BTCUSDT using public Binance Spot and USD-M Futures data, with live context from the selected CoinGlass BTC order-book page.
 
 ## Scope
-- No CoinGlass Heatmap, no browser scraping, no canvas or websocket heatmap extraction.
-- No SQLite, database, disk cache, replay archive, or local market-data files.
-- Market snapshots and short rolling Spot/Futures flow buffers stay in RAM only.
+- The browser opens the exact page: https://www.coinglass.com/LiquidityHeatmap/BTC
+- CoinGlass values are read from the visible Last price, Bid depth, Ask depth, Imbalance and largest-wall cards through local Chrome/Edge DevTools.
+- No raw order-book WebSocket decoder, price-level archive, or Filled/Pulled wall-event decoder is claimed in this version; CoinGlass is context-only and does not change entry scoring.
+- No SQLite, database, replay archive, or persistent market-data snapshots.
+- Binance snapshots, CoinGlass page metrics and short rolling Spot/Futures flow buffers stay in RAM only. Browser cookies/settings are retained in a dedicated local browser profile so CoinGlass login can persist; no market-data snapshots are written there.
 - Automatic scan every 60 seconds, plus a manual Refresh button.
 - Scans never overlap. A Refresh pressed during a scan is queued and starts as soon as the active scan completes.
 - Signal Mode only. Auto Trade is disabled and no order endpoints are called.
 - Public endpoints work without an API key. An optional BINANCE_API_KEY enables Top Trader account/position ratio endpoints; it is not used for trading.
 
 ## Inputs
+CoinGlass BTC Orderbook page (Binance Perp by default): last price, bid/ask depth within ±1%, orderbook imbalance and visible largest bid/ask wall cards. These are context only until raw stream and wall-event parsing are verified.
+
 Spot: closed klines (including taker-buy quote volume), 24h ticker, order book.
 USD-M Futures: closed klines (including taker-buy quote volume), order book, current/history open interest, funding, mark/index price, taker buy/sell ratio, global long/short account ratio.
 Optional: Top Trader account and position ratios with an API key.
@@ -22,15 +26,18 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 
 ## Windows
 1. Extract the repository contents into a dedicated folder, separate from Binance 1.0.
-2. Run START_BTC_Liquidity_Hunter_1.0.bat.
-3. To update later, close the application and run UPDATE_BTC_Liquidity_Hunter_1.0.bat.
+2. Run START_BTC_Liquidity_Hunter_1.0.bat; Chrome or Edge opens the CoinGlass BTC page automatically.
+3. On first launch, complete any CoinGlass login/cookie prompt in that browser window.
+4. To update later, close the application and run UPDATE_BTC_Liquidity_Hunter_1.0.bat.
 
-Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled. No third-party Python packages are required.
+Requires Python 3.11-3.14 64-bit with Tcl/Tk enabled, plus Chrome or Edge for CoinGlass context. No third-party Python packages are required.
 
 ## Optional API key
 Set BINANCE_API_KEY in the Windows environment before launching. Use a market-data/read-only key only. Do not enable trading or withdrawal permissions. The application never persists the key.
 
 ## Validation
 Run: python -m unittest self_test
+
+CoinGlass browser access is verified on the user's Windows machine at runtime. Until the page's raw book and Filled/Pulled events are explicitly decoded and tested, visible CoinGlass values do not influence ENTRY READY decisions.
 
 The app is a research/signal tool, not investment advice or an automated execution system.
