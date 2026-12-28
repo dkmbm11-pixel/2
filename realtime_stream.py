@@ -283,13 +283,33 @@ class BinanceRealtimeStream:
                         events = list(state["depth_buffer"])
                         if not events:
                             continue
+                        def bridges_snapshot(event):
+                            if market == "futures":
+                                # USD-M Futures uses lastUpdateId (not lastUpdateId + 1)
+                                # for the first diff event, and may bridge directly by pu.
+                                return (
+                                    event["final_update_id"] >= snapshot_id
+                                    and event["first_update_id"] <= snapshot_id
+                                ) or event.get("previous_update_id") == snapshot_id
+                            return (
+                                event["final_update_id"] > snapshot_id
+                                and event["first_update_id"] <= snapshot_id + 1
+                                <= event["final_update_id"]
+                            )
+
                         bridge_index = next((
                             index for index, event in enumerate(events)
-                            if event["final_update_id"] > snapshot_id
-                            and event["first_update_id"] <= snapshot_id + 1 <= event["final_update_id"]
+                            if bridges_snapshot(event)
                         ), None)
                         if bridge_index is None:
-                            later = [event for event in events if event["final_update_id"] > snapshot_id]
+                            later = [
+                                event for event in events
+                                if event["final_update_id"] >= snapshot_id
+                                if market == "futures"
+                            ] if market == "futures" else [
+                                event for event in events
+                                if event["final_update_id"] > snapshot_id
+                            ]
                             if later and min(event["first_update_id"] for event in later) > snapshot_id + 1:
                                 state["depth_buffer"].clear()
                                 need_new_snapshot = True
@@ -308,7 +328,14 @@ class BinanceRealtimeStream:
                             if final_id <= local_id:
                                 continue
                             if index == 0:
-                                if not (event["first_update_id"] <= local_id + 1 <= final_id):
+                                if market == "futures":
+                                    valid_first = (
+                                        event["first_update_id"] <= local_id <= final_id
+                                        or event.get("previous_update_id") == local_id
+                                    )
+                                else:
+                                    valid_first = event["first_update_id"] <= local_id + 1 <= final_id
+                                if not valid_first:
                                     gap = True
                                     break
                             elif market == "futures":
