@@ -9,11 +9,12 @@ $files=@(
   @{Name='Binance realtime WebSocket stream';File='realtime_stream.py';Markers=@('class BinanceRealtimeStream','SPOT_STREAM_URL','def decode_stream_message')},
   @{Name='Runtime dependencies';File='requirements.txt';Markers=@('websocket-client>=1.8','<2.0')},
   @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database')},
+  @{Name='Encrypted credential store';File='credential_store.py';Markers=@('def save_api_key','CryptProtectData','CryptUnprotectData','binance_api_key.dpapi')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
-  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from market_data import BinanceMarketData','from realtime_stream import BinanceRealtimeStream','def _realtime_tick(self)','def _scan_worker(self, source)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
+  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from credential_store import CredentialStoreError, load_api_key, save_api_key, delete_api_key','from market_data import BinanceMarketData','from realtime_stream import BinanceRealtimeStream','def _apply_api_key(self)','def _clear_api_key(self)','def _realtime_tick(self)','def _scan_worker(self, source)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 60_000')},
   @{Name='Offline self-test';File='self_test.py';Markers=@('class RealtimeStreamTests','test_trade_delta_sign_uses_aggressor_side','class EngineTests','test_incomplete_snapshot_never_emits_entry','test_score_components_only_use_internal_market_inputs','test_output_contains_both_sides_and_engine_version')},
   @{Name='README';File='README.md';Markers=@('No CoinGlass, browser automation, Chrome/CDP integration','Futures uses separate public routes','/market/stream','/public/stream','No SQLite, database, replay archive')},
-  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','import realtime_stream','Binance realtime stream OK')},
+  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','import realtime_stream','import credential_store','encrypted credential store and Binance realtime stream OK')},
   @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
   @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','Binance realtime WebSocket stream','realtime_stream.py','wall_events.py')}
 )
