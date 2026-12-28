@@ -321,11 +321,11 @@ class LiquidityHunterApp:
             self._clear_api_key()
             return
         try:
-            saved_path = save_api_key(key)
+            save_api_key(key)
         except CredentialStoreError as exc:
             messagebox.showerror(
                 "Không thể lưu Binance API key",
-                "Key chưa được áp dụng vì không lưu được file mã hóa.\\n\\n%s" % exc,
+                "Key chưa được áp dụng vì không lưu được file mã hóa.\n\n%s" % exc,
             )
             return
         self.market_data.set_api_key(key)
