@@ -14,7 +14,7 @@ from market_data import BinanceMarketData
 
 from signal_engine import (
     analyze_market, atr, ema, _flow_direction, _live_market_quality,
-    _live_trade_quality, _derivatives_trend,
+    _live_trade_quality, _derivatives_trend, flow_display_data,
 )
 from realtime_stream import (
     BinanceRealtimeStream, decode_stream_message,
@@ -449,6 +449,56 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(result["realtime_ready"])
         self.assertTrue(result["confirmed"])
 
+    def test_flow_display_keeps_rest_reference_and_selects_websocket_per_window(self):
+        snapshot = {
+            "flow": {
+                "spot": {
+                    "delta_1m_quote": 101.0,
+                    "delta_5m_quote": 505.0,
+                    "delta_15m_quote": 1515.0,
+                    "source": "closed_1m_kline_taker_buy_quote",
+                },
+                "futures": {
+                    "delta_1m_quote": -201.0,
+                    "delta_5m_quote": -1005.0,
+                    "delta_15m_quote": -3015.0,
+                    "source": "closed_1m_kline_taker_buy_quote",
+                },
+            },
+            "realtime": {"markets": {
+                "spot": {
+                    "trade_connected": True, "trade_fresh": True,
+                    "trade_window_ready_1m": True,
+                    "trade_window_ready_5m": False,
+                    "trade_window_ready_15m": False,
+                    "delta_1m_quote": 11.0, "delta_5m_quote": None,
+                    "delta_15m_quote": None,
+                    "delta_1m_source": "realtime Spot trade",
+                },
+                "futures": {
+                    "trade_connected": True, "trade_fresh": True,
+                    "trade_window_ready_1m": True,
+                    "trade_window_ready_5m": True,
+                    "trade_window_ready_15m": False,
+                    "delta_1m_quote": 22.0, "delta_5m_quote": 222.0,
+                    "delta_15m_quote": None,
+                    "delta_1m_source": "realtime Futures aggTrade",
+                    "delta_5m_source": "realtime Futures aggTrade",
+                },
+            }},
+        }
+        original_rest = json.loads(json.dumps(snapshot["flow"]))
+        display = flow_display_data(snapshot)
+        self.assertEqual(display["spot"]["1m"]["value"], 11.0)
+        self.assertEqual(display["spot"]["1m"]["source"], "WebSocket")
+        self.assertEqual(display["spot"]["5m"]["value"], 505.0)
+        self.assertEqual(display["spot"]["5m"]["source"], "REST")
+        self.assertEqual(display["spot"]["15m"]["value"], 1515.0)
+        self.assertEqual(display["futures"]["5m"]["value"], 222.0)
+        self.assertEqual(display["futures"]["5m"]["source"], "WebSocket")
+        self.assertEqual(display["futures"]["15m"]["value"], -3015.0)
+        self.assertEqual(snapshot["flow"], original_rest)
+
     def test_entry_quality_gate_rejects_stale_trade_or_unsynced_depth(self):
         snapshot = {"realtime": {"markets": {}}}
         for name in ("spot", "futures"):
@@ -795,7 +845,13 @@ class GitHubReportTests(unittest.TestCase):
                 "spot_klines": {"1m": [{"open_time_ms": 1, "close_time_ms": 2}]},
                 "futures_klines": {},
                 "api_key_configured": True,
-                "flow": {},
+                "flow": {
+                    "spot": {
+                        "delta_1m_quote": 10.0, "delta_5m_quote": 50.0,
+                        "delta_15m_quote": 150.0,
+                        "source": "closed_1m_kline_taker_buy_quote",
+                    }
+                },
                 "realtime": {"markets": {
                     "futures": {
                         "trade_age_ms": 45,
@@ -826,6 +882,9 @@ class GitHubReportTests(unittest.TestCase):
         self.assertIn('"delta_15m_source": "realtime Futures aggTrade"', encoded)
         self.assertNotIn("binance-secret-key", encoded)
         self.assertNotIn("github_pat_supersecret", encoded)
+        self.assertIn('"source_type": "REST closed 1m Kline"', encoded)
+        self.assertIn('"entry_valid": false', encoded)
+        self.assertIn('"rest_flow"', encoded)
         self.assertNotIn("api_key_configured", encoded)
 
     def test_upload_sends_report_json_not_token_in_body(self):

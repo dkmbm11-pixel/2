@@ -136,6 +136,25 @@ def build_diagnostic_report(snapshot, analysis, app_version="1.0.0", secrets=())
     }
     endpoint_errors = snapshot.get("errors") or {}
 
+    def rest_flow_summary(name):
+        row = flow.get(name) or {}
+        source = row.get("source") or "unknown"
+        source_type = (
+            "REST closed 1m Kline"
+            if source == "closed_1m_kline_taker_buy_quote"
+            else source
+        )
+        fields = (
+            "delta_1m_quote", "delta_5m_quote", "delta_15m_quote",
+            "source", "sample_count_5m", "sample_count_15m",
+            "trade_count_1m", "trade_count_5m",
+        )
+        return {
+            **{field: row.get(field) for field in fields if field in row},
+            "source_type": source_type,
+            "entry_valid": False,
+        }
+
     def side_summary(name):
         side = analysis.get(name) or {}
         return {
@@ -183,18 +202,11 @@ def build_diagnostic_report(snapshot, analysis, app_version="1.0.0", secrets=())
             },
             "candles": _candle_summary(klines),
             "flow": {
-                name: {
-                    field: (flow.get(name) or {}).get(field)
-                    for field in (
-                        "delta_1m_quote", "delta_5m_quote", "delta_15m_quote",
-                        "source", "sample_count_5m", "sample_count_15m",
-                        "trade_count_1m", "trade_count_5m",
-                    )
-                    if field in (flow.get(name) or {})
-                } | {
-                    "source_type": "REST closed 1m Kline",
-                    "entry_valid": False,
-                }
+                name: rest_flow_summary(name)
+                for name in ("spot", "futures")
+            },
+            "rest_flow": {
+                name: rest_flow_summary(name)
                 for name in ("spot", "futures")
             },
             "open_interest": {

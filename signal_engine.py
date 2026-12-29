@@ -195,6 +195,44 @@ def _live_market_quality(snapshot):
     return {"ok": len(issues) == 0, "issues": issues}
 
 
+def flow_display_data(snapshot):
+    """Choose a per-window display source without mutating REST snapshot data."""
+    rest_flow = (snapshot or {}).get("flow") or {}
+    realtime = (snapshot or {}).get("realtime") or {}
+    markets = realtime.get("markets") or {}
+    result = {}
+    for name in ("spot", "futures"):
+        rest_row = rest_flow.get(name) or {}
+        live_row = markets.get(name) or {}
+        output = {}
+        for label in ("1m", "5m", "15m"):
+            delta_field = "delta_" + label + "_quote"
+            ready = bool(
+                live_row.get("trade_connected")
+                and live_row.get("trade_fresh")
+                and live_row.get("trade_window_ready_" + label)
+                and live_row.get(delta_field) is not None
+            )
+            if ready:
+                output[label] = {
+                    "value": live_row.get(delta_field),
+                    "source": "WebSocket",
+                    "source_detail": live_row.get(
+                        "delta_" + label + "_source"
+                    ) or live_row.get("trade_delta_source"),
+                    "ready": True,
+                }
+            else:
+                output[label] = {
+                    "value": rest_row.get(delta_field),
+                    "source": "REST",
+                    "source_detail": rest_row.get("source") or "REST closed 1m Kline",
+                    "ready": False,
+                }
+        result[name] = output
+    return result
+
+
 def _flow_direction(snapshot, direction):
     flow = snapshot.get("flow", {})
     realtime = snapshot.get("realtime") or {}

@@ -15,7 +15,7 @@ from credential_store import (
     load_github_token, save_github_token, delete_github_token,
 )
 from market_data import BinanceMarketData
-from signal_engine import analyze_market
+from signal_engine import analyze_market, flow_display_data
 from realtime_stream import BinanceRealtimeStream
 from github_report import (
     GitHubReportError, build_diagnostic_report, upload_diagnostic_report,
@@ -397,26 +397,13 @@ class LiquidityHunterApp:
             spot = markets.get("spot", {})
             price = futures.get("price") or spot.get("price")
 
-            if (spot.get("trade_connected") and spot.get("trade_fresh")
-                    and spot.get("trade_count_1m", 0) >= 3):
-                self._update_market_metric("spot_delta_1m", fmt_delta(spot.get("delta_1m_quote")))
-            if (spot.get("trade_connected") and spot.get("trade_fresh")
-                    and spot.get("trade_count_1m", 0) >= 3
-                    and spot.get("trade_count_5m", 0) >= 3):
-                self._update_market_metric("spot_delta_5m", fmt_delta(spot.get("delta_5m_quote")))
-            if (futures.get("trade_connected") and futures.get("trade_fresh")
-                    and futures.get("trade_count_1m", 0) >= 3):
-                self._update_market_metric("futures_delta_1m", fmt_delta(futures.get("delta_1m_quote")))
-            if (futures.get("trade_connected") and futures.get("trade_fresh")
-                    and futures.get("trade_count_1m", 0) >= 3
-                    and futures.get("trade_count_5m", 0) >= 3):
-                self._update_market_metric("futures_delta_5m", fmt_delta(futures.get("delta_5m_quote")))
-
             live_trade = all(
                 markets.get(name, {}).get("trade_connected")
                 and markets.get(name, {}).get("trade_fresh")
-                and markets.get(name, {}).get("trade_count_1m", 0) >= 3
-                and markets.get(name, {}).get("trade_count_5m", 0) >= 3
+                and markets.get(name, {}).get("trade_window_ready_1m")
+                and markets.get(name, {}).get("trade_window_ready_5m")
+                and markets.get(name, {}).get("delta_1m_quote") is not None
+                and markets.get(name, {}).get("delta_5m_quote") is not None
                 for name in ("spot", "futures")
             )
             live_depth = all(
@@ -450,16 +437,8 @@ class LiquidityHunterApp:
                 for name in ("spot", "futures"):
                     row = markets.get(name, {})
                     snapshot["depth"][name] = row.get("depth") if row.get("depth_ready") else None
-                    if (row.get("trade_connected") and row.get("trade_fresh")
-                            and row.get("trade_count_1m", 0) >= 3
-                            and row.get("trade_count_5m", 0) >= 3):
-                        flow_row = snapshot.setdefault("flow", {}).setdefault(name, {})
-                        flow_row["delta_1m_quote"] = row.get("delta_1m_quote")
-                        flow_row["delta_5m_quote"] = row.get("delta_5m_quote")
-                        flow_row["source"] = "realtime websocket trade"
-                        flow_row["trade_count_1m"] = row.get("trade_count_1m", 0)
-                        flow_row["trade_count_5m"] = row.get("trade_count_5m", 0)
-                        flow_row.setdefault("current", {})["delta_quote"] = row.get("delta_1m_quote")
+                # Keep snapshot["flow"] immutable: it is the REST closed-candle
+                # reference series. WebSocket windows stay in snapshot["realtime"].
                 self.last_analysis = analyze_market(snapshot)
                 if price is not None:
                     self.last_analysis["price"] = price
@@ -727,12 +706,12 @@ class LiquidityHunterApp:
                 fmt_num(basis, 2, " USDT") + " (" + fmt_num(basis_pct, 4, "%") + ")"
                 if basis is not None else "—"
             ),
-            "spot_delta_1m": fmt_delta(spot_flow.get("delta_1m_quote")),
-            "spot_delta_5m": fmt_delta(spot_flow.get("delta_5m_quote")),
-            "spot_delta_15m": fmt_delta(spot_flow.get("delta_15m_quote")),
-            "futures_delta_1m": fmt_delta(futures_flow.get("delta_1m_quote")),
-            "futures_delta_5m": fmt_delta(futures_flow.get("delta_5m_quote")),
-            "futures_delta_15m": fmt_delta(futures_flow.get("delta_15m_quote")),
+            "spot_delta_1m": fmt_delta(flow_display_data(snapshot)["spot"]["1m"]["value"]) + " · " + flow_display_data(snapshot)["spot"]["1m"]["source"],
+            "spot_delta_5m": fmt_delta(flow_display_data(snapshot)["spot"]["5m"]["value"]) + " · " + flow_display_data(snapshot)["spot"]["5m"]["source"],
+            "spot_delta_15m": fmt_delta(flow_display_data(snapshot)["spot"]["15m"]["value"]) + " · " + flow_display_data(snapshot)["spot"]["15m"]["source"],
+            "futures_delta_1m": fmt_delta(flow_display_data(snapshot)["futures"]["1m"]["value"]) + " · " + flow_display_data(snapshot)["futures"]["1m"]["source"],
+            "futures_delta_5m": fmt_delta(flow_display_data(snapshot)["futures"]["5m"]["value"]) + " · " + flow_display_data(snapshot)["futures"]["5m"]["source"],
+            "futures_delta_15m": fmt_delta(flow_display_data(snapshot)["futures"]["15m"]["value"]) + " · " + flow_display_data(snapshot)["futures"]["15m"]["source"],
             "taker_ratio": fmt_num(taker.get("buySellRatio"), 3, "x") + " · Δ15M " + fmt_num(taker.get("change_15m_pct"), 2, "%") + " · Δ1H " + fmt_num(taker.get("change_1h_pct"), 2, "%"),
             "oi": fmt_num(oi.get("current"), 2, " BTC"),
             "oi_5m": fmt_num(oi.get("change_5m_pct"), 3, "%"),
