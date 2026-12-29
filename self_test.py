@@ -18,6 +18,7 @@ from btc_liquidity_hunter_1_0 import (
 from signal_engine import (
     analyze_market, atr, ema, _flow_direction, _live_market_quality,
     _live_trade_quality, _derivatives_trend, _score_direction, flow_display_data,
+    _build_early_candidate,
 )
 from realtime_stream import (
     BinanceRealtimeStream, decode_stream_message,
@@ -414,6 +415,79 @@ class RealtimeStreamTests(unittest.TestCase):
 
 
 class EngineTests(unittest.TestCase):
+    def test_early_candidate_uses_fresh_1m_delta_without_waiting_for_5m(self):
+        bars5 = make_bars(80, start=50000.0, step=0.0)
+        bars15 = make_bars(80, start=50000.0, step=0.0)
+        for index, bar in enumerate(bars15):
+            bar["high"] = 50100.0
+            bar["low"] = 49900.0
+            bar["close"] = 50000.0
+            bar["open"] = 50000.0
+            bar["volume"] = 100.0
+        bars5[-1]["volume"] = 130.0
+        snapshot = {
+            "futures_klines": {"5m": bars5, "15m": bars15, "1m": make_bars(20, 50000.0, 0.0)},
+            "realtime": {"markets": {}},
+        }
+        for name, delta in (("spot", 120.0), ("futures", 800.0)):
+            snapshot["realtime"]["markets"][name] = {
+                "price": 50030.0,
+                "trade_connected": True, "trade_fresh": True,
+                "trade_window_ready_1m": True, "trade_count_1m": 20,
+                "delta_1m_quote": delta,
+                "trade_window_ready_5m": False,
+            }
+        long_side = {"ready": False, "score": 42, "setup": "NONE", "volume_ratio": 1.30}
+        short_side = {"ready": False, "score": 20, "setup": "NONE", "volume_ratio": 1.30}
+        candidate = _build_early_candidate(snapshot, "LONG", long_side, short_side)
+        self.assertTrue(candidate["active"])
+        self.assertEqual(candidate["direction"], "LONG")
+        self.assertEqual(candidate["stage"], "EARLY CANDIDATE")
+        self.assertTrue(candidate["live_1m_confirmed"])
+        self.assertFalse(candidate["entry_ready"])
+
+    def test_early_candidate_falls_back_to_structure_watch_during_1m_warmup(self):
+        bars5 = make_bars(80, start=50000.0, step=0.0)
+        bars15 = make_bars(80, start=50000.0, step=0.0)
+        for bar in bars15:
+            bar["high"] = 50100.0
+            bar["low"] = 49900.0
+            bar["close"] = 50000.0
+            bar["open"] = 50000.0
+        bars5[-1]["volume"] = 130.0
+        snapshot = {
+            "futures_klines": {"5m": bars5, "15m": bars15, "1m": make_bars(20)},
+            "realtime": {"markets": {}},
+        }
+        long_side = {"ready": False, "score": 42, "setup": "NONE", "volume_ratio": 1.30}
+        short_side = {"ready": False, "score": 20, "setup": "NONE", "volume_ratio": 1.30}
+        candidate = _build_early_candidate(snapshot, "LONG", long_side, short_side)
+        self.assertTrue(candidate["active"])
+        self.assertEqual(candidate["direction"], "LONG")
+        self.assertEqual(candidate["stage"], "STRUCTURE WATCH")
+        self.assertFalse(candidate["live_1m_confirmed"])
+
+    def test_early_candidate_suppresses_conflicting_directions(self):
+        bars5 = make_bars(80, start=50000.0, step=0.0)
+        bars15 = make_bars(80, start=50000.0, step=0.0)
+        for bar in bars15:
+            bar["high"] = 50100.0
+            bar["low"] = 49900.0
+            bar["close"] = 50000.0
+            bar["open"] = 50000.0
+        bars5[-1]["volume"] = 130.0
+        snapshot = {
+            "futures_klines": {"5m": bars5, "15m": bars15, "1m": make_bars(20)},
+            "realtime": {"markets": {}},
+        }
+        long_side = {"ready": False, "score": 42, "setup": "NONE", "volume_ratio": 1.30}
+        short_side = {"ready": False, "score": 40, "setup": "NONE", "volume_ratio": 1.30}
+        candidate = _build_early_candidate(snapshot, "NEUTRAL", long_side, short_side)
+        self.assertEqual(candidate["direction"], "BOTH")
+        self.assertEqual(candidate["stage"], "MIXED WATCH")
+        self.assertFalse(candidate["entry_ready"])
+
+
     def test_ema_returns_numeric_value(self):
         self.assertGreater(ema([1, 2, 3, 4, 5], 3), 0)
 
@@ -1079,6 +1153,10 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("depth book is not sequence-synced", engine)
         self.assertIn("depth@100ms", stream)
         self.assertIn("data_quality", app)
+        self.assertIn("early_candidate", app)
+        self.assertIn("EARLY CANDIDATE", app)
+        self.assertIn("STRUCTURE WATCH", app)
+        self.assertIn("CHƯA phải tín hiệu vào lệnh", app)
 
     def test_entry_history_csv_persists_all_rows_and_can_be_cleared(self):
         with tempfile.TemporaryDirectory() as temp_dir:
