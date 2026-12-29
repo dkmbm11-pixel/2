@@ -333,7 +333,7 @@ ENTRY_SNAPSHOT_DIRECTORY = "snapshots/btc-liquidity-hunter"
 def _sanitize_entry_snapshot_value(value, secrets=(), key_name=""):
     """Remove credential-like fields and redact secrets before any public upload."""
     if re.search(
-        r"(?i)(api[_-]?key|github[_-]?token|access[_-]?token|authorization|password|client[_-]?secret)",
+        r"(?i)(api[_-]?key|github[_-]?token|access[_-]?token|authorization|password|client[_-]?secret|(^|[_-])(token|secret)([_-]|$))",
         str(key_name),
     ):
         return None
