@@ -1103,6 +1103,76 @@ class GitHubReportTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer github-test-token")
         self.assertTrue(result["url"].startswith("https://github.com/"))
 
+    def test_upload_entry_snapshot_sanitizes_credentials_and_uploads_one_entry(self):
+        snapshot = {
+            "schema_version": 1,
+            "signal": {"direction": "SHORT", "score": 79},
+            "derivatives": {
+                "funding": {"rate": 0.0001},
+                "api_key": "binance-secret-key",
+                "github_token": "hidden-token-field",
+                "token": "also-secret",
+            },
+            "diagnostics": {
+                "message": "github_pat_fakecredential",
+                "auth": "Bearer github-test-token",
+            },
+        }
+        entry = {
+            "timestamp": "2026-12-29 10:00:00",
+            "direction": "SHORT",
+            "setup": "BREAKOUT",
+            "entry": 48321.4,
+            "stop_loss": 48977.05,
+            "tp1": 47337.92,
+            "tp2": 46682.26,
+            "score": 79,
+        }
+        response = (
+            b'{"content":{"html_url":"https://github.com/dkmbm11-pixel/2/blob/main/snapshots/example.json"},'
+            b'"commit":{"sha":"snap123","html_url":"https://github.com/dkmbm11-pixel/2/commit/snap123"}}'
+        )
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self):
+                return response
+
+        with patch.object(github_report, "urlopen", return_value=FakeResponse()) as mocked:
+            result = github_report.upload_entry_snapshot(
+                snapshot, entry, "github-test-token",
+                secrets=("binance-secret-key", "github-test-token"),
+            )
+
+        request = mocked.call_args.args[0]
+        body = json.loads(request.data.decode("utf-8"))
+        decoded = base64.b64decode(body["content"]).decode("utf-8")
+        uploaded = json.loads(decoded)
+        self.assertEqual(uploaded["entry"]["direction"], "SHORT")
+        self.assertEqual(uploaded["entry"]["entry"], 48321.4)
+        self.assertEqual(uploaded["snapshot"]["derivatives"]["funding"]["rate"], 0.0001)
+        self.assertNotIn("api_key", decoded)
+        self.assertNotIn("github_token", decoded)
+        self.assertNotIn('"token"', decoded)
+        self.assertNotIn("binance-secret-key", decoded)
+        self.assertNotIn("github-test-token", decoded)
+        self.assertNotIn("github_pat_fakecredential", decoded)
+        self.assertIn("/snapshots/btc-liquidity-hunter/", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer github-test-token")
+        self.assertTrue(result["url"].startswith("https://github.com/"))
+
+    def test_upload_entry_snapshot_requires_a_real_snapshot_and_github_token(self):
+        with self.assertRaises(github_report.GitHubReportError):
+            github_report.upload_entry_snapshot({}, {"direction": "SHORT"}, "token")
+        with self.assertRaises(github_report.GitHubReportError):
+            github_report.upload_entry_snapshot(
+                {"signal": {"direction": "SHORT"}},
+                {"direction": "SHORT"}, "",
+            )
+
     def test_upload_requires_a_github_token(self):
         with self.assertRaises(github_report.GitHubReportError):
             github_report.upload_diagnostic_report({"report": True}, "")
@@ -1410,6 +1480,10 @@ class UpdaterTests(unittest.TestCase):
             "build_entry_context_snapshot",
             "def _view_entry_snapshot(self)",
             'text="Xem snapshot"',
+            'text="↑ Upload snapshot"',
+            "def _upload_entry_snapshot(self)",
+            "def _upload_entry_snapshot_worker(self, snapshot_data, entry_metadata, token, secrets)",
+            "upload_entry_snapshot(snapshot_data, entry_metadata, token, secrets=secrets)",
             'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score", "context")',
         ):
             self.assertIn(marker, app)
@@ -1445,6 +1519,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("upload_diagnostic_report(report, token)", app)
         self.assertIn("save_github_token(token)", app)
         self.assertIn("def upload_diagnostic_report", report_module)
+        self.assertIn("def upload_entry_snapshot", report_module)
+        self.assertIn("ENTRY_SNAPSHOT_DIRECTORY", report_module)
         self.assertIn("github_report.py", manifest["payload_files"])
         self.assertIn("import github_report", launcher)
 
