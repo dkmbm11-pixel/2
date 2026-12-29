@@ -316,6 +316,17 @@ class BinanceMarketData:
         global_ls = enrich_ratio_series(global_ls_rows, "longShortRatio")
         taker_rows = values.get("taker_ratio") or []
         taker_latest = enrich_ratio_series(taker_rows, "buySellRatio")
+        taker_stamp = _number(taker_latest.get("timestamp")) if taker_latest else None
+        taker_age_ms = completed_ms - taker_stamp if taker_stamp is not None else None
+        taker_ratio_fresh = (
+            taker_age_ms is not None
+            and -5_000 <= taker_age_ms <= 600_000
+        )
+        # Taker Ratio is supplemental context, not a core REST dependency.
+        # Ignore stale, timestamp-less, future-dated or incomplete samples.
+        taker_ratio_usable = len(taker_rows) >= 13 and taker_ratio_fresh
+        if not taker_ratio_usable:
+            taker_latest = None
         top_account_rows = values.get("top_trader_account") or []
         top_position_rows = values.get("top_trader_position") or []
         top_account = enrich_ratio_series(top_account_rows, "longShortRatio")
@@ -344,14 +355,14 @@ class BinanceMarketData:
             "futures_4h": 55, "futures_1h": 24, "futures_15m": 22,
             "futures_5m": 22, "futures_1m": 15,
             "open_interest_hist": 13, "funding_history": 2,
-            "taker_ratio": 13, "global_long_short": 13,
+            "global_long_short": 13,
         }
         missing = []
         for name in (
             "spot_1d", "spot_4h", "spot_1h", "spot_15m", "spot_5m", "spot_1m",
             "futures_4h", "futures_1h", "futures_15m", "futures_5m", "futures_1m",
             "open_interest", "open_interest_hist", "premium_index", "funding_history",
-            "taker_ratio", "global_long_short",
+            "global_long_short",
         ):
             value = values.get(name)
             if value is None or value == [] or value == {}:
@@ -383,7 +394,7 @@ class BinanceMarketData:
                     if age is None or age < -5_000 or age > interval_ms[interval] * 1.75 + 30_000:
                         missing.append(name + ": stale or invalid candle timestamp")
 
-        for name in ("open_interest_hist", "taker_ratio", "global_long_short"):
+        for name in ("open_interest_hist", "global_long_short"):
             rows = values.get(name) or []
             if rows:
                 stamp = _number(rows[-1].get("timestamp"))
@@ -412,6 +423,21 @@ class BinanceMarketData:
             optional_missing.append("depth_spot: REST snapshot unavailable; websocket depth must be synced")
         if not values.get("depth_futures"):
             optional_missing.append("depth_futures: REST snapshot unavailable; websocket depth must be synced")
+        if "taker_ratio" in errors:
+            optional_missing.append("taker_ratio: optional endpoint error: " + errors["taker_ratio"])
+        elif not taker_rows:
+            optional_missing.append("taker_ratio: unavailable (optional)")
+        else:
+            if len(taker_rows) < 13:
+                optional_missing.append(
+                    "taker_ratio: %s/13 samples (optional; not scored)" % len(taker_rows)
+                )
+            if taker_stamp is None:
+                optional_missing.append("taker_ratio: timestamp missing (optional; not scored)")
+            elif taker_age_ms < -5_000:
+                optional_missing.append("taker_ratio: future timestamp (optional; not scored)")
+            elif taker_age_ms > 600_000:
+                optional_missing.append("taker_ratio: latest sample stale (optional; not scored)")
         if not self.api_key:
             optional_missing.extend([
                 "top_trader_account: API key not configured",
