@@ -104,7 +104,8 @@ try {
     if ($payloadFiles.Count -lt 8 -or $pythonFiles.Count -lt 1) {
         throw 'Update manifest is incomplete.'
     }
-    if (@($payloadFiles | Sort-Object -Unique).Count -ne $payloadFiles.Count) {
+    $uniquePayload = @($payloadFiles | Sort-Object -Unique)
+    if ($uniquePayload.Count -ne $payloadFiles.Count) {
         throw 'Update manifest contains duplicate file names.'
     }
     if ($payloadFiles -notcontains [string]$manifest.app_entry) {
@@ -186,12 +187,18 @@ try {
     }
 
     # Run the offline test suite when the existing Python environment has runtime dependencies.
-    & $pythonCommand @pythonPrefix -c 'import tkinter,websocket' *> $null
+    $dependencyArgs = @()
+    $dependencyArgs += $pythonPrefix
+    $dependencyArgs += @('-c', 'import tkinter,websocket')
+    & $pythonCommand @dependencyArgs *> $null
     if ($LASTEXITCODE -eq 0) {
         Write-Host 'Running offline self-tests before installing...'
         Push-Location $stageRoot
         try {
-            & $pythonCommand @pythonPrefix -m unittest -q self_test
+            $testArgs = @()
+            $testArgs += $pythonPrefix
+            $testArgs += @('-m', 'unittest', '-q', 'self_test')
+            & $pythonCommand @testArgs
             if ($LASTEXITCODE -ne 0) {
                 throw 'Offline self-tests failed. No application files were changed.'
             }
