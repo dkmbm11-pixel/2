@@ -1269,7 +1269,7 @@ class UpdaterTests(unittest.TestCase):
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
         store = (root / "credential_store.py").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8").lower()
-        self.assertIn("BINANCE API KEY", app)
+        self.assertIn("API KEY · TOP TRADER", app)
         self.assertIn('show="*"', app)
         self.assertIn("def _apply_api_key", app)
         self.assertIn("def _clear_api_key", app)
