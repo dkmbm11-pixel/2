@@ -320,30 +320,32 @@ class LiquidityHunterApp:
         market_panel.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         tk.Label(market_panel, text="BINANCE DATA · BTCUSDT", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
-        api_panel = tk.Frame(self.root, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        api_panel = tk.Frame(market_panel, bg="#172231", highlightbackground="#314357", highlightthickness=1)
         api_panel.pack(fill="x", padx=8, pady=(0, 6))
-        tk.Label(api_panel, text="BINANCE API KEY · TOP TRADER",
-                 bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")).pack(
-                     side="left", padx=(7, 5), pady=4
-                 )
+        api_controls = tk.Frame(api_panel, bg="#172231")
+        api_controls.pack(fill="x")
+        tk.Label(
+            api_controls, text="BINANCE API KEY · TOP TRADER",
+            bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")
+        ).pack(side="left", padx=(7, 5), pady=4)
         self.api_key_var = tk.StringVar(value=self.market_data.api_key)
         self.api_key_entry = ttk.Entry(
-            api_panel, textvariable=self.api_key_var, width=24, show="*"
+            api_controls, textvariable=self.api_key_var, width=22, show="*"
         )
-        self.api_key_entry.pack(side="left", padx=(0, 6), pady=5)
+        self.api_key_entry.pack(side="left", padx=(0, 5), pady=4)
         self.api_key_entry.bind("<Return>", lambda _event: self._apply_api_key())
         self.api_key_reveal_button = ttk.Button(
-            api_panel, text="Hiện", width=5, command=self._toggle_api_key_visibility
+            api_controls, text="Hiện", width=5, command=self._toggle_api_key_visibility
         )
-        self.api_key_reveal_button.pack(side="left", padx=(0, 5), pady=5)
+        self.api_key_reveal_button.pack(side="left", padx=(0, 4), pady=4)
         self.api_key_apply_button = ttk.Button(
-            api_panel, text="Lưu", command=self._apply_api_key
+            api_controls, text="Lưu", width=5, command=self._apply_api_key
         )
-        self.api_key_apply_button.pack(side="left", padx=(0, 5), pady=5)
+        self.api_key_apply_button.pack(side="left", padx=(0, 4), pady=4)
         self.api_key_clear_button = ttk.Button(
-            api_panel, text="Xóa", command=self._clear_api_key
+            api_controls, text="Xóa", width=4, command=self._clear_api_key
         )
-        self.api_key_clear_button.pack(side="left", padx=(0, 8), pady=5)
+        self.api_key_clear_button.pack(side="left", padx=(0, 5), pady=4)
         if self.api_key_source == "file":
             key_status = "Đã nạp key từ file mã hóa DPAPI"
         elif self.api_key_source == "environment":
@@ -354,9 +356,10 @@ class LiquidityHunterApp:
             key_status = "Chưa nhập key · Top Trader không khả dụng"
         self.api_key_status = tk.Label(
             api_panel, text=key_status, bg="#172231", fg="#93a7bd",
-            font=("Segoe UI", 8)
+            font=("Segoe UI", 8), justify="left", anchor="w", wraplength=490,
         )
-        self.api_key_status.pack(side="left", padx=(2, 8), pady=5)
+        self.api_key_status.pack(fill="x", padx=8, pady=(0, 4))
+        market_frame = tk.Frame(market_panel, bg="#172231")
         market_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.market_tree = ttk.Treeview(
             market_frame,
