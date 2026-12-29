@@ -173,7 +173,7 @@ def save_entry_history_file(records, path=None):
         with temp_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(
                 handle, fieldnames=ENTRY_HISTORY_FIELDS, extrasaction="ignore",
-                lineterminator="\\n",
+                lineterminator="\n",
             )
             writer.writeheader()
             for row in records:
