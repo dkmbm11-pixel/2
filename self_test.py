@@ -1044,6 +1044,27 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("depth@100ms", stream)
         self.assertIn("data_quality", app)
 
+    def test_app_has_ram_only_entry_history_and_confirmed_clear_button(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        for marker in (
+            "def build_entry_history_record",
+            "def entry_history_fingerprint",
+            "def _record_entry_history",
+            "def _clear_entry_history",
+            'text="Xóa lịch sử"',
+            'text="ENTRY HISTORY · ENTRY READY ONLY"',
+            'self.entry_history_limit = 100',
+            'self._record_entry_history(analysis)',
+            'analysis.get("decision") != "ENTRY READY"',
+            'messagebox.askyesno(',
+            'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score")',
+        ):
+            self.assertIn(marker, app)
+        self.assertIn("keeps the latest 100 signals in RAM only", readme)
+        self.assertIn("history is discarded when the app closes", readme)
+
     def test_app_persists_api_key_with_windows_dpapi(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
