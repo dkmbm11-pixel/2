@@ -95,8 +95,16 @@ def _realtime_summary(realtime, secrets=()):
     fields = (
         "connected", "trade_connected", "book_connected", "depth_connected",
         "trade_fresh", "book_fresh", "depth_fresh", "trade_age_ms",
-        "book_age_ms", "depth_age_ms", "trade_count_1m", "trade_count_5m",
-        "delta_1m_quote", "delta_5m_quote", "depth_synced", "depth_ready",
+        "book_age_ms", "depth_age_ms", "trade_buffer_span_ms", "trade_buffer_samples",
+        "trade_count_1m", "trade_count_5m", "trade_count_15m",
+        "trade_window_coverage_ms_1m", "trade_window_coverage_ms_5m",
+        "trade_window_coverage_ms_15m", "trade_window_duration_ready_1m",
+        "trade_window_duration_ready_5m", "trade_window_duration_ready_15m",
+        "trade_window_ready_1m", "trade_window_ready_5m", "trade_window_ready_15m",
+        "delta_1m_quote", "delta_5m_quote", "delta_15m_quote",
+        "delta_1m_partial_quote", "delta_5m_partial_quote", "delta_15m_partial_quote",
+        "delta_1m_source", "delta_5m_source", "delta_15m_source", "trade_delta_source",
+        "depth_synced", "depth_ready",
         "depth_coverage", "depth_update_id", "price", "best_bid", "best_ask",
         "bid_qty", "ask_qty", "trade_event_time_ms", "book_event_time_ms",
         "depth_event_time_ms", "trade_received_at_ms", "book_received_at_ms",
@@ -183,6 +191,9 @@ def build_diagnostic_report(snapshot, analysis, app_version="1.0.0", secrets=())
                         "trade_count_1m", "trade_count_5m",
                     )
                     if field in (flow.get(name) or {})
+                } | {
+                    "source_type": "REST closed 1m Kline",
+                    "entry_valid": False,
                 }
                 for name in ("spot", "futures")
             },

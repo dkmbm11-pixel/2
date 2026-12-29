@@ -804,7 +804,7 @@ class LiquidityHunterApp:
         ))
         lines.append("Top Trader data: " + ("API key configured" if snapshot.get("api_key_configured") else "API key not set; other public data remains active"))
         live_markets = (snapshot.get("realtime") or {}).get("markets", {})
-        lines.append("Flow source: realtime Spot trade + Futures aggTrade when fresh; closed 1M Kline is display fallback only")
+        lines.append("Flow source: WebSocket Spot trade + Futures aggTrade only after full 1M/5M windows (60s/300s); WebSocket 15M Delta is separate and valid only after 900s. REST closed 1M Kline flow is display-only and never Entry-valid.")
         for name in ("spot", "futures"):
             live_row = live_markets.get(name, {})
             lines.append("%s trade: %s · trades 1M %s · age %sms" % (
@@ -815,12 +815,22 @@ class LiquidityHunterApp:
                 name.upper(), "LIVE" if live_row.get("depth_ready") else "WAIT",
                 live_row.get("depth_synced", False), live_row.get("depth_coverage", False)
             ))
-        lines.append("Realtime trade samples: Spot %s 1M / %s 5M · Futures %s 1M / %s 5M" % (
+        lines.append("Realtime trade samples: Spot %s 1M / %s 5M / %s 15M · Futures %s 1M / %s 5M / %s 15M" % (
             live_markets.get("spot", {}).get("trade_count_1m", 0),
             live_markets.get("spot", {}).get("trade_count_5m", 0),
+            live_markets.get("spot", {}).get("trade_count_15m", 0),
             live_markets.get("futures", {}).get("trade_count_1m", 0),
             live_markets.get("futures", {}).get("trade_count_5m", 0),
+            live_markets.get("futures", {}).get("trade_count_15m", 0),
         ))
+        for name in ("spot", "futures"):
+            row = live_markets.get(name, {})
+            lines.append("%s Delta window coverage: 1M %sms/%sms ready %s · 5M %sms/%sms ready %s · 15M %sms/%sms ready %s" % (
+                name.upper(),
+                row.get("trade_window_coverage_ms_1m", 0), 60_000, row.get("trade_window_ready_1m", False),
+                row.get("trade_window_coverage_ms_5m", 0), 300_000, row.get("trade_window_ready_5m", False),
+                row.get("trade_window_coverage_ms_15m", 0), 900_000, row.get("trade_window_ready_15m", False),
+            ))
         lines.append("Funding trend is measured between Binance funding observations, not synthetic 15M/1H candles.")
         if snapshot.get("missing_required"):
             lines.append("")

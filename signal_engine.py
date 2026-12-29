@@ -152,6 +152,13 @@ def _live_trade_quality(snapshot):
             issues.append("%s trade stream stale (age %s ms)" % (
                 name.upper(), row.get("trade_age_ms", "unknown")
             ))
+        for label, required_ms in (("1m", 60_000), ("5m", 300_000)):
+            if not row.get("trade_window_ready_" + label):
+                coverage_ms = row.get("trade_window_coverage_ms_" + label, 0) or 0
+                issues.append(
+                    "%s realtime Delta %s window warming up (%s/%s ms)"
+                    % (name.upper(), label.upper(), coverage_ms, required_ms)
+                )
         if row.get("trade_count_1m", 0) < MIN_REALTIME_TRADES_1M:
             issues.append("%s realtime trades below %d in 1M" % (name.upper(), MIN_REALTIME_TRADES_1M))
         if row.get("trade_count_5m", 0) < MIN_REALTIME_TRADES_5M:
@@ -235,9 +242,19 @@ def _flow_direction(snapshot, direction):
         "realtime_ready": live_quality["ok"],
         "realtime_trade_count_spot_1m": spot_live.get("trade_count_1m", 0),
         "realtime_trade_count_futures_1m": futures_live.get("trade_count_1m", 0),
-        "source": "realtime Spot trade + Futures aggTrade" if live_quality["ok"] else "closed 1M Kline fallback (not Entry-valid)",
-        "spot_source": "realtime Spot trade" if live_quality["ok"] else "closed 1M Kline fallback",
-        "futures_source": "realtime Futures aggTrade" if live_quality["ok"] else "closed 1M Kline fallback",
+        "source": (
+            "realtime Spot trade + Futures aggTrade (full 1M/5M windows)"
+            if live_quality["ok"]
+            else "closed 1M Kline REST fallback (display-only; not Entry-valid)"
+        ),
+        "spot_source": (
+            "realtime Spot trade (full 1M/5M windows)"
+            if live_quality["ok"] else "closed 1M Kline REST fallback"
+        ),
+        "futures_source": (
+            "realtime Futures aggTrade (full 1M/5M windows)"
+            if live_quality["ok"] else "closed 1M Kline REST fallback"
+        ),
         "fallback_used": not live_quality["ok"],
         "confirmed": confirmed,
     }

@@ -132,7 +132,8 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertTrue(market["trade_connected"])
         self.assertTrue(market["trade_fresh"])
         self.assertEqual(market["trade_count_5m"], 1)
-        self.assertEqual(market["delta_5m_quote"], 12500.0)
+        self.assertIsNone(market["delta_5m_quote"])
+        self.assertEqual(market["delta_5m_partial_quote"], 12500.0)
 
     def test_futures_trade_stale_status_not_hidden_by_fresh_book(self):
         stream = BinanceRealtimeStream()
@@ -178,7 +179,8 @@ class RealtimeStreamTests(unittest.TestCase):
         market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
         self.assertTrue(market["trade_fresh"])
         self.assertEqual(market["trade_count_5m"], 1)
-        self.assertEqual(market["delta_5m_quote"], 12500.0)
+        self.assertIsNone(market["delta_5m_quote"])
+        self.assertEqual(market["delta_5m_partial_quote"], 12500.0)
 
     def test_exchange_event_time_ahead_of_local_clock_does_not_mark_trade_stale(self):
         stream = BinanceRealtimeStream()
@@ -194,7 +196,8 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertGreater(market["trade_event_time_ms"], result["as_of_ms"])
         self.assertGreaterEqual(market["trade_age_ms"], 0)
         self.assertLess(market["trade_age_ms"], 1_000)
-        self.assertEqual(market["delta_5m_quote"], 12500.0)
+        self.assertIsNone(market["delta_5m_quote"])
+        self.assertEqual(market["delta_5m_partial_quote"], 12500.0)
 
     def test_futures_aggtrade_seller_initiated_is_negative(self):
         stream = BinanceRealtimeStream()
@@ -204,7 +207,8 @@ class RealtimeStreamTests(unittest.TestCase):
         )
         market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
         self.assertTrue(market["trade_fresh"])
-        self.assertEqual(market["delta_5m_quote"], -12500.0)
+        self.assertIsNone(market["delta_5m_quote"])
+        self.assertEqual(market["delta_5m_partial_quote"], -12500.0)
 
     def test_depth_diff_events_decode_sequence_fields(self):
         spot = decode_stream_message(
@@ -330,6 +334,78 @@ class RealtimeStreamTests(unittest.TestCase):
         self.assertTrue(result["markets"]["spot"]["depth_coverage"])
         self.assertTrue(result["depth_ready"])
 
+    def test_trade_delta_windows_require_full_contiguous_buffer_coverage(self):
+        stream = BinanceRealtimeStream()
+        stream._set_connection("futures", ("trade",), True)
+        state = stream._state["futures"]
+        base = 1_000_000
+        samples = [
+            (base, base, base, 10.0),
+            (base + 297_999, base + 297_999, base + 297_999, 20.0),
+            (base + 298_999, base + 298_999, base + 298_999, 30.0),
+            (base + 299_499, base + 299_499, base + 299_499, 40.0),
+        ]
+        state["trades"].clear()
+        state["trades"].extend(samples)
+        state["last_trade_received_ms"] = base + 299_499
+        state["last_trade_received_monotonic_ms"] = base + 299_499
+        state["connected_trade"] = True
+
+        before_full_5m = stream.snapshot(
+            now_ms=base + 299_999, now_monotonic_ms=base + 299_999
+        )["markets"]["futures"]
+        self.assertTrue(before_full_5m["trade_window_ready_1m"])
+        self.assertEqual(before_full_5m["trade_window_coverage_ms_5m"], 299_999)
+        self.assertFalse(before_full_5m["trade_window_ready_5m"])
+        self.assertIsNone(before_full_5m["delta_5m_quote"])
+        self.assertEqual(before_full_5m["delta_5m_partial_quote"], 100.0)
+        self.assertFalse(before_full_5m["trade_window_ready_15m"])
+
+        full_5m = stream.snapshot(
+            now_ms=base + 300_000, now_monotonic_ms=base + 300_000
+        )["markets"]["futures"]
+        self.assertTrue(full_5m["trade_window_ready_5m"])
+        self.assertEqual(full_5m["delta_5m_quote"], 100.0)
+        self.assertEqual(full_5m["delta_5m_source"], "realtime Futures aggTrade")
+        self.assertFalse(full_5m["trade_window_ready_15m"])
+        self.assertIsNone(full_5m["delta_15m_quote"])
+
+        now_15m = base + 900_000
+        state["trades"].clear()
+        state["trades"].extend([
+            (base, base, base, 10.0),
+            (base + 600_000, base + 600_000, base + 600_000, 20.0),
+            (now_15m - 2_000, now_15m - 2_000, now_15m - 2_000, 30.0),
+            (now_15m - 1_000, now_15m - 1_000, now_15m - 1_000, 40.0),
+            (now_15m - 500, now_15m - 500, now_15m - 500, 50.0),
+        ])
+        state["last_trade_received_monotonic_ms"] = now_15m - 500
+        state["last_trade_received_ms"] = now_15m - 500
+        full_15m = stream.snapshot(
+            now_ms=now_15m, now_monotonic_ms=now_15m
+        )["markets"]["futures"]
+        self.assertTrue(full_15m["trade_window_ready_15m"])
+        self.assertEqual(full_15m["trade_window_coverage_ms_15m"], 900_000)
+        self.assertEqual(full_15m["delta_15m_quote"], 150.0)
+        self.assertEqual(full_15m["delta_15m_source"], "realtime Futures aggTrade")
+
+    def test_trade_buffer_is_reset_on_disconnect_and_reconnect(self):
+        stream = BinanceRealtimeStream()
+        stream._set_connection("futures", ("trade",), True)
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":false,"T":1000000}}',
+        )
+        self.assertEqual(len(stream._state["futures"]["trades"]), 1)
+        stream._set_connection("futures", ("trade",), False)
+        self.assertEqual(len(stream._state["futures"]["trades"]), 0)
+        self.assertIsNone(stream._state["futures"]["last_trade_received_monotonic_ms"])
+        stream._set_connection("futures", ("trade",), True)
+        market = stream.snapshot()["markets"]["futures"]
+        self.assertEqual(market["trade_count_5m"], 0)
+        self.assertFalse(market["trade_window_ready_5m"])
+        self.assertIsNone(market["delta_5m_quote"])
+
     def test_invalid_stream_payload_is_ignored(self):
         self.assertIsNone(decode_stream_message("spot", "not-json"))
 
@@ -362,6 +438,9 @@ class EngineTests(unittest.TestCase):
             snapshot["realtime"]["markets"][name] = {
                 "trade_connected": True, "trade_fresh": True,
                 "trade_count_1m": 6, "trade_count_5m": 20,
+                "trade_window_coverage_ms_1m": 60_000,
+                "trade_window_coverage_ms_5m": 300_000,
+                "trade_window_ready_1m": True, "trade_window_ready_5m": True,
                 "delta_1m_quote": delta / 5, "delta_5m_quote": delta,
             }
         result = _flow_direction(snapshot, "LONG")
@@ -376,12 +455,20 @@ class EngineTests(unittest.TestCase):
             snapshot["realtime"]["markets"][name] = {
                 "trade_connected": True, "trade_fresh": True,
                 "trade_count_1m": 5, "trade_count_5m": 15,
+                "trade_window_coverage_ms_1m": 60_000,
+                "trade_window_coverage_ms_5m": 300_000,
+                "trade_window_ready_1m": True, "trade_window_ready_5m": True,
                 "delta_1m_quote": 10.0, "delta_5m_quote": 20.0,
                 "book_connected": True, "book_fresh": True,
                 "depth_connected": True, "depth_fresh": True,
                 "depth_synced": False, "depth_coverage": False,
             }
         self.assertTrue(_live_trade_quality(snapshot)["ok"])
+        snapshot["realtime"]["markets"]["spot"]["trade_window_ready_5m"] = False
+        warmup_quality = _live_trade_quality(snapshot)
+        self.assertFalse(warmup_quality["ok"])
+        self.assertTrue(any("5M window warming up" in issue for issue in warmup_quality["issues"]))
+        snapshot["realtime"]["markets"]["spot"]["trade_window_ready_5m"] = True
         depth_quality = _live_market_quality(snapshot)
         self.assertFalse(depth_quality["ok"])
         self.assertTrue(any("not sequence-synced" in issue for issue in depth_quality["issues"]))
@@ -398,6 +485,9 @@ class EngineTests(unittest.TestCase):
             snapshot["realtime"]["markets"][name] = {
                 "trade_connected": True, "trade_fresh": False,
                 "trade_age_ms": 3_100, "trade_count_1m": 10, "trade_count_5m": 30,
+                "trade_window_coverage_ms_1m": 60_000,
+                "trade_window_coverage_ms_5m": 300_000,
+                "trade_window_ready_1m": True, "trade_window_ready_5m": True,
                 "delta_1m_quote": 1.0, "delta_5m_quote": 2.0,
                 "book_connected": True, "book_fresh": True,
                 "depth_connected": True, "depth_fresh": True,
@@ -711,6 +801,15 @@ class GitHubReportTests(unittest.TestCase):
                         "trade_age_ms": 45,
                         "trade_event_time_ms": 123456800,
                         "trade_received_at_ms": 123456790,
+                        "trade_count_15m": 150,
+                        "trade_window_coverage_ms_1m": 60000,
+                        "trade_window_coverage_ms_5m": 300000,
+                        "trade_window_coverage_ms_15m": 900000,
+                        "trade_window_ready_1m": True,
+                        "trade_window_ready_5m": True,
+                        "trade_window_ready_15m": True,
+                        "delta_15m_quote": 1500.0,
+                        "delta_15m_source": "realtime Futures aggTrade",
                     }
                 }},
             },
@@ -721,6 +820,10 @@ class GitHubReportTests(unittest.TestCase):
         self.assertIn("taker_ratio: 2/13 samples", encoded)
         self.assertIn('"trade_event_time_ms": 123456800', encoded)
         self.assertIn('"trade_received_at_ms": 123456790', encoded)
+        self.assertIn('"trade_window_coverage_ms_15m": 900000', encoded)
+        self.assertIn('"trade_window_ready_5m": true', encoded)
+        self.assertIn('"delta_15m_quote": 1500.0', encoded)
+        self.assertIn('"delta_15m_source": "realtime Futures aggTrade"', encoded)
         self.assertNotIn("binance-secret-key", encoded)
         self.assertNotIn("github_pat_supersecret", encoded)
         self.assertNotIn("api_key_configured", encoded)

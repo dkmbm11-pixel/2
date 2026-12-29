@@ -91,6 +91,7 @@ class BinanceRealtimeStream:
     FRESH_MAX_AGE_MS = 10_000
     MIN_TRADES_1M = 3
     MAX_BOOK_LEVELS = 2500
+    TRADE_BUFFER_MAXLEN = 100000
 
     def __init__(self, reconnect_seconds=3):
         self.reconnect_seconds = max(1, int(reconnect_seconds))
@@ -109,7 +110,7 @@ class BinanceRealtimeStream:
                 "last_depth_received_monotonic_ms": None,
                 "price": None, "best_bid": None, "best_ask": None,
                 "bid_qty": None, "ask_qty": None,
-                "trades": deque(maxlen=20000),
+                "trades": deque(maxlen=self.TRADE_BUFFER_MAXLEN),
                 "depth_buffer": deque(maxlen=5000),
                 "depth_levels": {"bids": {}, "asks": {}},
                 "depth_update_id": None, "depth_synced": False,
@@ -146,12 +147,27 @@ class BinanceRealtimeStream:
         with self._lock:
             state = self._state[market]
             for channel in channels:
+                was_connected = bool(state.get("connected_" + channel))
                 state["connected_" + channel] = bool(connected)
                 error_key = channel + "_error"
                 if error is not None:
                     state[error_key] = str(error)[:240]
                 elif connected:
                     state[error_key] = None
+
+                # A trade window must never bridge a WebSocket outage. Reset
+                # the rolling sample buffer at both sides of a connection change.
+                if channel == "trade":
+                    if connected and not was_connected:
+                        state["trades"].clear()
+                        state["last_trade_ms"] = None
+                        state["last_trade_received_ms"] = None
+                        state["last_trade_received_monotonic_ms"] = None
+                    elif not connected and was_connected:
+                        state["trades"].clear()
+                        state["last_trade_ms"] = None
+                        state["last_trade_received_ms"] = None
+                        state["last_trade_received_monotonic_ms"] = None
 
     def _run_market(self, market, url, channels):
         channel_key = market + ":" + "+".join(channels)
@@ -501,13 +517,37 @@ class BinanceRealtimeStream:
             if now_monotonic_ms is None else int(now_monotonic_ms)
         )
         result = {"source": "Binance public WebSocket", "as_of_ms": now_ms, "markets": {}}
+        window_specs = (("1m", 60_000), ("5m", 300_000), ("15m", 900_000))
         with self._lock:
             for market, state in self._state.items():
                 trades = list(state["trades"])
-                d1 = [delta for _event_ms, _received_ms, received_mono_ms, delta in trades
-                      if now_monotonic_ms - 60_000 <= received_mono_ms <= now_monotonic_ms]
-                d5 = [delta for _event_ms, _received_ms, received_mono_ms, delta in trades
-                      if now_monotonic_ms - 300_000 <= received_mono_ms <= now_monotonic_ms]
+                buffer_oldest_ms = trades[0][2] if trades else None
+                buffer_span_ms = (
+                    max(0, now_monotonic_ms - buffer_oldest_ms)
+                    if buffer_oldest_ms is not None else 0
+                )
+                windows = {}
+                for label, window_ms in window_specs:
+                    cutoff_ms = now_monotonic_ms - window_ms
+                    samples = [
+                        trade for trade in trades
+                        if cutoff_ms <= trade[2] <= now_monotonic_ms
+                    ]
+                    count = len(samples)
+                    partial_delta = (
+                        sum(trade[3] for trade in samples) if samples else None
+                    )
+                    coverage_ms = min(window_ms, buffer_span_ms)
+                    duration_ready = coverage_ms >= window_ms
+                    window_ready = duration_ready and count >= self.MIN_TRADES_1M
+                    windows[label] = {
+                        "count": count,
+                        "partial_delta": partial_delta,
+                        "coverage_ms": coverage_ms,
+                        "duration_ready": duration_ready,
+                        "ready": window_ready,
+                    }
+
                 trade_received_mono = state["last_trade_received_monotonic_ms"]
                 book_received_mono = state["last_book_received_monotonic_ms"]
                 depth_received_mono = state["last_depth_received_monotonic_ms"]
@@ -522,7 +562,11 @@ class BinanceRealtimeStream:
                 depth_fresh = self._is_fresh(depth_received_mono, now_monotonic_ms)
                 depth = self._depth_summary(state["depth_levels"]) if state["depth_synced"] else None
                 depth_coverage = bool(depth and depth.get("levels_covered_0_5pct"))
-                result["markets"][market] = {
+                delta_source = (
+                    "realtime Spot trade" if market == "spot"
+                    else "realtime Futures aggTrade"
+                )
+                row = {
                     "connected": bool(state["connected_trade"] and state["connected_book"] and state["connected_depth"]),
                     "trade_connected": bool(state["connected_trade"]),
                     "book_connected": bool(state["connected_book"]),
@@ -538,6 +582,8 @@ class BinanceRealtimeStream:
                     "trade_received_at_ms": state["last_trade_received_ms"],
                     "book_received_at_ms": state["last_book_received_ms"],
                     "depth_received_at_ms": state["last_depth_received_ms"],
+                    "trade_buffer_span_ms": buffer_span_ms,
+                    "trade_buffer_samples": len(trades),
                     "depth_synced": bool(state["depth_synced"]),
                     "depth_update_id": state["depth_update_id"],
                     "depth_coverage": depth_coverage,
@@ -547,13 +593,25 @@ class BinanceRealtimeStream:
                     "best_bid": state["best_bid"], "best_ask": state["best_ask"],
                     "bid_qty": state["bid_qty"], "ask_qty": state["ask_qty"],
                     "depth": depth,
-                    "delta_1m_quote": sum(d1) if d1 else None,
-                    "delta_5m_quote": sum(d5) if d5 else None,
-                    "trade_count_1m": len(d1), "trade_count_5m": len(d5),
                     "trade_error": state["trade_error"], "book_error": state["book_error"],
                     "depth_error": state["depth_error"],
                     "error": state["trade_error"] or state["book_error"] or state["depth_error"],
+                    "trade_delta_source": delta_source,
                 }
+                for label, window in windows.items():
+                    row["trade_count_" + label] = window["count"]
+                    row["trade_window_coverage_ms_" + label] = window["coverage_ms"]
+                    row["trade_window_duration_ready_" + label] = window["duration_ready"]
+                    row["trade_window_ready_" + label] = window["ready"]
+                    row["delta_" + label + "_partial_quote"] = window["partial_delta"]
+                    row["delta_" + label + "_quote"] = (
+                        window["partial_delta"] if window["ready"] else None
+                    )
+                    row["delta_" + label + "_source"] = (
+                        delta_source if window["ready"] else "warming up / insufficient window"
+                    )
+                result["markets"][market] = row
+
         for channel in ("trade", "book", "depth"):
             result[channel + "_connected"] = all(
                 item[channel + "_connected"] for item in result["markets"].values()
