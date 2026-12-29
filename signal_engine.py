@@ -241,30 +241,34 @@ def _flow_direction(snapshot, direction):
     spot_live = markets.get("spot") or {}
     futures_live = markets.get("futures") or {}
 
-    # Closed-candle deltas remain visible as a fallback, but only fresh,
-    # minimum-sample WebSocket trade deltas can confirm an ENTRY.
-    spot = _num(
-        spot_live.get("delta_5m_quote") if live_quality["ok"] else flow.get("spot", {}).get("delta_5m_quote"),
-        0.0,
-    )
-    futures = _num(
-        futures_live.get("delta_5m_quote") if live_quality["ok"] else flow.get("futures", {}).get("delta_5m_quote"),
-        0.0,
-    )
-    current_spot = _num(
-        spot_live.get("delta_1m_quote") if live_quality["ok"] else flow.get("spot", {}).get("current", {}).get("delta_quote"),
-        0.0,
-    )
-    current_futures = _num(
-        futures_live.get("delta_1m_quote") if live_quality["ok"] else flow.get("futures", {}).get("current", {}).get("delta_quote"),
-        0.0,
-    )
-    aligned = [value > 0 for value in (spot, futures)] if direction == "LONG" else [value < 0 for value in (spot, futures)]
-    opposed = [value < 0 for value in (spot, futures)] if direction == "LONG" else [value > 0 for value in (spot, futures)]
-    current_aligned = (
-        current_spot > 0 or current_futures > 0
-        if direction == "LONG"
-        else current_spot < 0 or current_futures < 0
+    # REST/Kline remains a reference series only. It must never feed flow
+    # alignment points, realtime confirmation, or the absorption calculation.
+    rest_spot = _num(flow.get("spot", {}).get("delta_5m_quote"))
+    rest_futures = _num(flow.get("futures", {}).get("delta_5m_quote"))
+    rest_spot_1m = _num(flow.get("spot", {}).get("delta_1m_quote"))
+    rest_futures_1m = _num(flow.get("futures", {}).get("delta_1m_quote"))
+
+    spot = _num(spot_live.get("delta_5m_quote")) if live_quality["ok"] else None
+    futures = _num(futures_live.get("delta_5m_quote")) if live_quality["ok"] else None
+    current_spot = _num(spot_live.get("delta_1m_quote")) if live_quality["ok"] else None
+    current_futures = _num(futures_live.get("delta_1m_quote")) if live_quality["ok"] else None
+
+    if live_quality["ok"] and direction == "LONG":
+        aligned = [value > 0 for value in (spot, futures)]
+        opposed = [value < 0 for value in (spot, futures)]
+    elif live_quality["ok"]:
+        aligned = [value < 0 for value in (spot, futures)]
+        opposed = [value > 0 for value in (spot, futures)]
+    else:
+        aligned = [False, False]
+        opposed = [False, False]
+
+    current_aligned = bool(
+        live_quality["ok"] and (
+            (current_spot > 0 or current_futures > 0)
+            if direction == "LONG"
+            else (current_spot < 0 or current_futures < 0)
+        )
     )
     confirmed = (
         live_quality["ok"] and sum(aligned) >= 1
@@ -275,6 +279,11 @@ def _flow_direction(snapshot, direction):
         "futures_delta": futures,
         "spot_delta_1m": current_spot,
         "futures_delta_1m": current_futures,
+        "rest_spot_delta_5m_reference": rest_spot,
+        "rest_futures_delta_5m_reference": rest_futures,
+        "rest_spot_delta_1m_reference": rest_spot_1m,
+        "rest_futures_delta_1m_reference": rest_futures_1m,
+        "rest_reference_only": not live_quality["ok"],
         "aligned_count": sum(aligned),
         "opposed_count": sum(opposed),
         "realtime_ready": live_quality["ok"],
@@ -283,17 +292,18 @@ def _flow_direction(snapshot, direction):
         "source": (
             "realtime Spot trade + Futures aggTrade (full 1M/5M windows)"
             if live_quality["ok"]
-            else "closed 1M Kline REST fallback (display-only; not Entry-valid)"
+            else "REST reference only; realtime 1M/5M windows not ready"
         ),
         "spot_source": (
             "realtime Spot trade (full 1M/5M windows)"
-            if live_quality["ok"] else "closed 1M Kline REST fallback"
+            if live_quality["ok"] else "REST reference only; not scored"
         ),
         "futures_source": (
             "realtime Futures aggTrade (full 1M/5M windows)"
-            if live_quality["ok"] else "closed 1M Kline REST fallback"
+            if live_quality["ok"] else "REST reference only; not scored"
         ),
-        "fallback_used": not live_quality["ok"],
+        "fallback_used": False,
+        "rest_reference_available": rest_spot is not None or rest_futures is not None,
         "confirmed": confirmed,
     }
 
@@ -466,18 +476,23 @@ def _score_direction(snapshot, direction, bias):
         components["1M micro-break"] = 0
         reasons.append("Chưa có xác nhận phá cấu trúc 1M")
 
-    if flow["aligned_count"] == 2:
+    if not flow["realtime_ready"]:
+        components["Spot/Futures flow"] = 0
+        reasons.append(
+            "Realtime Delta 1M/5M chưa đủ thời lượng; REST Kline chỉ tham khảo, không cộng điểm xác nhận"
+        )
+    elif flow["aligned_count"] == 2:
         components["Spot + Futures flow"] = 20 if (taker_aligned or taker_ratio is None) else 13
-        reasons.append("Spot và Futures Delta 5M đồng thuận")
+        reasons.append("Spot và Futures WebSocket Delta 5M đồng thuận")
     elif flow["aligned_count"] == 1 and flow["opposed_count"] == 0:
         components["Spot/Futures flow"] = 14 if (taker_aligned or taker_ratio is None) else 9
-        reasons.append("Một thị trường xác nhận Delta 5M, thị trường kia không chống hướng")
+        reasons.append("Một thị trường xác nhận WebSocket Delta 5M, thị trường kia không chống hướng")
     elif flow["aligned_count"] == 1:
         components["Spot/Futures flow"] = 8 if not taker_opposed else 4
-        reasons.append("Dòng tiền chỉ xác nhận một phần")
+        reasons.append("Dòng tiền WebSocket chỉ xác nhận một phần")
     else:
         components["Spot/Futures flow"] = 0
-        reasons.append("Delta 5M chưa xác nhận hướng")
+        reasons.append("WebSocket Delta 5M chưa xác nhận hướng")
 
     components["Taker Buy/Sell ratio"] = 4 if taker_aligned else (0 if taker_opposed else 1)
     components["Derivatives trend 15M/1H"] = derivatives["score"]

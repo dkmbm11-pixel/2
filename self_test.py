@@ -14,7 +14,7 @@ from market_data import BinanceMarketData
 
 from signal_engine import (
     analyze_market, atr, ema, _flow_direction, _live_market_quality,
-    _live_trade_quality, _derivatives_trend, flow_display_data,
+    _live_trade_quality, _derivatives_trend, _score_direction, flow_display_data,
 )
 from realtime_stream import (
     BinanceRealtimeStream, decode_stream_message,
@@ -449,6 +449,46 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(result["realtime_ready"])
         self.assertTrue(result["confirmed"])
 
+    def test_rest_flow_is_reference_only_when_realtime_windows_are_incomplete(self):
+        snapshot = {
+            "flow": {
+                "spot": {"delta_1m_quote": 100.0, "delta_5m_quote": 500.0,
+                         "current": {"delta_quote": 100.0}},
+                "futures": {"delta_1m_quote": 200.0, "delta_5m_quote": 1000.0,
+                            "current": {"delta_quote": 200.0}},
+            },
+            "realtime": {"markets": {
+                "spot": {
+                    "trade_connected": True, "trade_fresh": True,
+                    "trade_count_1m": 100, "trade_count_5m": 300,
+                    "trade_window_ready_1m": True, "trade_window_ready_5m": False,
+                    "trade_window_coverage_ms_1m": 60_000,
+                    "trade_window_coverage_ms_5m": 70_000,
+                    "delta_1m_quote": -150.0, "delta_5m_quote": None,
+                },
+                "futures": {
+                    "trade_connected": True, "trade_fresh": True,
+                    "trade_count_1m": 90, "trade_count_5m": 250,
+                    "trade_window_ready_1m": True, "trade_window_ready_5m": False,
+                    "trade_window_coverage_ms_1m": 60_000,
+                    "trade_window_coverage_ms_5m": 71_000,
+                    "delta_1m_quote": -250.0, "delta_5m_quote": None,
+                },
+            }},
+        }
+        result = _flow_direction(snapshot, "LONG")
+        self.assertFalse(result["realtime_ready"])
+        self.assertFalse(result["confirmed"])
+        self.assertEqual(result["aligned_count"], 0)
+        self.assertEqual(result["opposed_count"], 0)
+        self.assertIsNone(result["spot_delta"])
+        self.assertIsNone(result["futures_delta"])
+        self.assertEqual(result["rest_spot_delta_5m_reference"], 500.0)
+        self.assertEqual(result["rest_futures_delta_5m_reference"], 1000.0)
+        self.assertTrue(result["rest_reference_only"])
+        self.assertFalse(result["fallback_used"])
+        self.assertIn("REST reference only", result["source"])
+
     def test_flow_display_keeps_rest_reference_and_selects_websocket_per_window(self):
         snapshot = {
             "flow": {
@@ -578,6 +618,41 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(trend["top_account_aligned"])
         self.assertTrue(trend["top_position_aligned"])
         self.assertGreaterEqual(trend["score"], 5)
+
+    def test_rest_delta_does_not_score_flow_alignment_or_absorption(self):
+        bars = make_bars(80)
+        snapshot = {
+            "critical_ok": True,
+            "spot_klines": {"1d": bars, "4h": bars},
+            "futures_klines": {"5m": bars, "15m": bars, "1m": bars},
+            "flow": {
+                "spot": {"delta_1m_quote": 500.0, "delta_5m_quote": 5000.0,
+                         "current": {"delta_quote": 500.0}},
+                "futures": {"delta_1m_quote": 500.0, "delta_5m_quote": 5000.0,
+                            "current": {"delta_quote": 500.0}},
+            },
+            "realtime": {"markets": {}},
+            "open_interest": {"change_5m_pct": 0.0},
+            "global_long_short": {"longShortRatio": 1.0},
+            "depth": {},
+        }
+        for name in ("spot", "futures"):
+            snapshot["realtime"]["markets"][name] = {
+                "trade_connected": True, "trade_fresh": True,
+                "trade_count_1m": 100, "trade_count_5m": 500,
+                "trade_window_ready_1m": True, "trade_window_ready_5m": False,
+                "trade_window_coverage_ms_1m": 60_000,
+                "trade_window_coverage_ms_5m": 70_000,
+                "delta_1m_quote": -300.0, "delta_5m_quote": None,
+                "book_connected": True, "book_fresh": True,
+                "depth_connected": True, "depth_fresh": True,
+                "depth_synced": True, "depth_coverage": True, "depth_ready": True,
+            }
+        result = _score_direction(snapshot, "LONG", "LONG")
+        self.assertEqual(result["components"]["Spot/Futures flow"], 0)
+        self.assertTrue(any("REST Kline chỉ tham khảo" in reason for reason in result["reasons"]))
+        self.assertFalse(any("Delta 5M đồng thuận" in reason for reason in result["reasons"]))
+        self.assertNotIn("Absorption", result["components"])
 
     def test_no_entry_without_confirmed_flow(self):
         bars = make_bars()
