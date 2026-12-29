@@ -793,7 +793,7 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["funding"]["change_3_observations"], 0.00003, places=8)
         self.assertTrue(snapshot["data_quality"]["ok"])
 
-    def test_short_ratio_history_is_reported_and_blocks_critical_data(self):
+    def test_short_taker_history_is_optional_and_not_scored(self):
         collector = BinanceMarketData()
 
         def futures_with_short_taker_history(path, params=None, require_key=False):
@@ -814,10 +814,43 @@ class BinanceTopTraderApiTests(unittest.TestCase):
         ):
             snapshot = collector.fetch_snapshot()
 
-        self.assertFalse(snapshot["critical_ok"])
-        self.assertTrue(any("taker_ratio: 2/13 samples" in item
-                            for item in snapshot["missing_required"]))
-        self.assertIn("taker_ratio: 2/13 samples", snapshot["data_quality"]["missing"])
+        self.assertTrue(snapshot["critical_ok"], snapshot["missing_required"])
+        self.assertIsNone(snapshot["taker_ratio"])
+        self.assertFalse(any("taker_ratio" in item for item in snapshot["missing_required"]))
+        self.assertTrue(any("taker_ratio: 2/13 samples (optional; not scored)" in item
+                            for item in snapshot["optional_missing"]))
+
+    def test_stale_or_timestamp_missing_taker_ratio_is_optional_and_not_scored(self):
+        for mode in ("stale", "missing_timestamp"):
+            collector = BinanceMarketData()
+
+            def futures_with_bad_taker(path, params=None, require_key=False, _mode=mode):
+                if path == "/futures/data/takerlongshortRatio":
+                    rows = make_ratio_history("buySellRatio", 1.0, count=13)
+                    if _mode == "stale":
+                        rows[-1]["timestamp"] = int(time.time() * 1000) - 700_000
+                    else:
+                        rows[-1].pop("timestamp", None)
+                    return rows
+                return self._mock_futures(path, params, require_key)
+
+            with (
+                patch.object(
+                    collector, "_candles",
+                    return_value=[
+                        {**bar, "quote_volume": 100.0, "taker_buy_quote": 60.0}
+                        for bar in make_bars()
+                    ],
+                ),
+                patch.object(collector, "_spot", side_effect=self._mock_spot),
+                patch.object(collector, "_futures", side_effect=futures_with_bad_taker),
+            ):
+                snapshot = collector.fetch_snapshot()
+
+            self.assertTrue(snapshot["critical_ok"], snapshot["missing_required"])
+            self.assertIsNone(snapshot["taker_ratio"])
+            self.assertFalse(any("taker_ratio" in item for item in snapshot["missing_required"]))
+            self.assertTrue(any("taker_ratio:" in item for item in snapshot["optional_missing"]))
 
     def test_api_key_can_be_set_and_cleared_at_runtime(self):
         collector = BinanceMarketData()
