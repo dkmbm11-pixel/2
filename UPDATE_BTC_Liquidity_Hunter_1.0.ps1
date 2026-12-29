@@ -27,10 +27,11 @@ $running=@(Get-CimInstance Win32_Process | Where-Object {
 if($running.Count -gt 0){ throw 'BTC Liquidity Hunter is running. Close it before updating.' }
 
 $headers=@{'Cache-Control'='no-cache';'Pragma'='no-cache';'User-Agent'='BTC-Liquidity-Hunter-Updater'}
+$cacheNonce=[guid]::NewGuid().ToString('N')
 $staged=New-Object System.Collections.Generic.List[object]
 try {
   foreach($item in $files){
-    $url='https://raw.githubusercontent.com/'+$repo+'/main/'+[Uri]::EscapeDataString($item.File)
+    $url='https://raw.githubusercontent.com/'+$repo+'/main/'+[Uri]::EscapeDataString($item.File)+'?nocache='+$cacheNonce
     $temp=Join-Path $root ($item.File+'.download.tmp')
     $target=Join-Path $root $item.File
     $backup=Join-Path $root ($item.File+'.pre_update.bak')
@@ -38,7 +39,7 @@ try {
     try {
       Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temp -TimeoutSec 60 -Headers $headers
     } catch {
-      $metaUrl='https://api.github.com/repos/'+$repo+'/contents/'+[Uri]::EscapeDataString($item.File)+'?ref=main'
+      $metaUrl='https://api.github.com/repos/'+$repo+'/contents/'+[Uri]::EscapeDataString($item.File)+'?ref=main&nocache='+$cacheNonce
       $meta=Invoke-RestMethod -Method Get -Uri $metaUrl -Headers $headers -TimeoutSec 60
       $blob=Invoke-RestMethod -Method Get -Uri ([string]$meta.git_url) -Headers $headers -TimeoutSec 60
       [IO.File]::WriteAllBytes($temp,[Convert]::FromBase64String(($blob.content -replace '\s','')))
