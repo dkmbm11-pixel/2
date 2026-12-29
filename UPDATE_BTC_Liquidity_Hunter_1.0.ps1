@@ -251,6 +251,24 @@ try {
         Remove-Item -LiteralPath $oldBackup.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    # Stop only Chromium processes launched with the retired dedicated CoinGlass profile.
+    try {
+        $legacyBrowserProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.Name -in @('chrome.exe', 'msedge.exe', 'chromium.exe') -and
+            $_.CommandLine -and
+            $_.CommandLine.IndexOf('coinglass_browser_profile', [StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        foreach ($browserProcess in $legacyBrowserProcesses) {
+            try {
+                Stop-Process -Id $browserProcess.ProcessId -Force -ErrorAction Stop
+            } catch {
+                Write-Warning ('Could not close retired browser PID ' + $browserProcess.ProcessId + ': ' + $_.Exception.Message)
+            }
+        }
+    } catch {
+        Write-Warning ('Could not inspect retired browser processes: ' + $_.Exception.Message)
+    }
+
     # Remove only retired project integrations after a successful install.
     foreach ($obsoleteName in @('coinglass_browser.py', 'wall_events.py')) {
         $obsoletePath = Join-Path $root $obsoleteName
