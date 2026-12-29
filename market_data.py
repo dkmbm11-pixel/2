@@ -316,14 +316,34 @@ class BinanceMarketData:
         global_ls = enrich_ratio_series(global_ls_rows, "longShortRatio")
         taker_rows = values.get("taker_ratio") or []
         taker_latest = enrich_ratio_series(taker_rows, "buySellRatio")
-        taker_stamp = _number(taker_latest.get("timestamp")) if taker_latest else None
+        taker_timestamps = [
+            _number(row.get("timestamp"))
+            for row in taker_rows if isinstance(row, dict)
+        ]
+        taker_timestamps_complete = (
+            len(taker_timestamps) == len(taker_rows)
+            and bool(taker_timestamps)
+            and all(stamp is not None for stamp in taker_timestamps)
+        )
+        # Binance returns this series chronologically; require the response's
+        # last row to be the newest timestamp, not merely a recent earlier row.
+        taker_stamp = (
+            _number(taker_rows[-1].get("timestamp"))
+            if taker_rows and isinstance(taker_rows[-1], dict) else None
+        )
         taker_age_ms = completed_ms - taker_stamp if taker_stamp is not None else None
+        taker_timestamp_ordered = (
+            taker_stamp is not None
+            and taker_timestamps_complete
+            and taker_stamp >= max(taker_timestamps)
+        )
         taker_ratio_fresh = (
-            taker_age_ms is not None
+            taker_timestamp_ordered
+            and taker_age_ms is not None
             and -5_000 <= taker_age_ms <= 600_000
         )
         # Taker Ratio is supplemental context, not a core REST dependency.
-        # Ignore stale, timestamp-less, future-dated or incomplete samples.
+        # Ignore stale, timestamp-less, out-of-order or incomplete samples.
         taker_ratio_usable = len(taker_rows) >= 13 and taker_ratio_fresh
         if not taker_ratio_usable:
             taker_latest = None
@@ -432,8 +452,10 @@ class BinanceMarketData:
                 optional_missing.append(
                     "taker_ratio: %s/13 samples (optional; not scored)" % len(taker_rows)
                 )
-            if taker_stamp is None:
+            if not taker_timestamps_complete:
                 optional_missing.append("taker_ratio: timestamp missing (optional; not scored)")
+            elif taker_stamp is None or taker_stamp < max(taker_timestamps):
+                optional_missing.append("taker_ratio: latest sample timestamp out of order (optional; not scored)")
             elif taker_age_ms < -5_000:
                 optional_missing.append("taker_ratio: future timestamp (optional; not scored)")
             elif taker_age_ms > 600_000:
