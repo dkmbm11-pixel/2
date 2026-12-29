@@ -1304,7 +1304,9 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("coinglass_browser_profile", updater)
         self.assertIn("Stop-Process -Id", updater)
         self.assertIn("Target install folder:", updater)
-        self.assertIn("Desktop application still contains retired CoinGlass/browser code", updater)
+        self.assertIn("The downloaded app contains retired integration code", updater)
+        self.assertIn("coinglass_browser.py", updater)
+        self.assertIn("wall_events.py", updater)
 
 
 if __name__ == "__main__":
