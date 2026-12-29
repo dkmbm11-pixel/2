@@ -11,6 +11,9 @@ from unittest.mock import patch
 import credential_store
 import github_report
 from market_data import BinanceMarketData
+from btc_liquidity_hunter_1_0 import (
+    clear_entry_history_file, load_entry_history_file, save_entry_history_file,
+)
 
 from signal_engine import (
     analyze_market, atr, ema, _flow_direction, _live_market_quality,
@@ -1044,13 +1047,50 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("depth@100ms", stream)
         self.assertIn("data_quality", app)
 
-    def test_app_has_ram_only_entry_history_and_confirmed_clear_button(self):
+    def test_entry_history_csv_persists_all_rows_and_can_be_cleared(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "entry_history.csv"
+            records = [
+                {
+                    "timestamp": "2026-12-29 09:00:%02d" % index,
+                    "direction": "LONG" if index % 2 == 0 else "SHORT",
+                    "setup": "Breakout",
+                    "entry": 48000.0 + index,
+                    "stop_loss": 47800.0 + index,
+                    "tp1": 48400.0 + index,
+                    "tp2": 48800.0 + index,
+                    "score": 80 + (index % 15),
+                }
+                for index in range(125)
+            ]
+            save_entry_history_file(records, path)
+            self.assertTrue(path.exists())
+            self.assertEqual(load_entry_history_file(path), records)
+            clear_entry_history_file(path)
+            self.assertFalse(path.exists())
+            self.assertEqual(load_entry_history_file(path), [])
+
+    def test_entry_history_csv_rejects_malformed_rows_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "entry_history.csv"
+            original = "timestamp,direction,setup,entry,stop_loss,tp1,tp2,score\\ninvalid,LONG,Setup,nope,1,2,3,80\\n"
+            path.write_text(original, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_entry_history_file(path)
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_app_has_persistent_entry_history_and_confirmed_clear_button(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8")
         for marker in (
             "def build_entry_history_record",
             "def entry_history_fingerprint",
+            "def entry_history_file_path",
+            "def load_entry_history_file",
+            "def save_entry_history_file",
+            "def clear_entry_history_file",
+            "def _restore_entry_history_table",
             "def _record_entry_history",
             "def _clear_entry_history",
             'text="Xóa lịch sử"',
@@ -1059,11 +1099,12 @@ class UpdaterTests(unittest.TestCase):
             'self._record_entry_history(analysis)',
             'analysis.get("decision") != "ENTRY READY"',
             'messagebox.askyesno(',
+            'entry_history.csv',
             'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score")',
         ):
             self.assertIn(marker, app)
-        self.assertIn("keeps the latest 100 signals in RAM only", readme)
-        self.assertIn("history is discarded when the app closes", readme)
+        self.assertIn("entry_history.csv", readme)
+        self.assertIn("not uploaded to GitHub", readme)
 
     def test_app_persists_api_key_with_windows_dpapi(self):
         root = Path(__file__).resolve().parent
