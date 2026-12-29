@@ -706,13 +706,21 @@ class GitHubReportTests(unittest.TestCase):
                 "futures_klines": {},
                 "api_key_configured": True,
                 "flow": {},
-                "realtime": {"markets": {}},
+                "realtime": {"markets": {
+                    "futures": {
+                        "trade_age_ms": 45,
+                        "trade_event_time_ms": 123456800,
+                        "trade_received_at_ms": 123456790,
+                    }
+                }},
             },
             {"decision": "WAIT", "bias": "NEUTRAL", "long": {}, "short": {}},
             secrets=("binance-secret-key", "github_pat_supersecret"),
         )
         encoded = json.dumps(report, ensure_ascii=False)
         self.assertIn("taker_ratio: 2/13 samples", encoded)
+        self.assertIn('"trade_event_time_ms": 123456800', encoded)
+        self.assertIn('"trade_received_at_ms": 123456790', encoded)
         self.assertNotIn("binance-secret-key", encoded)
         self.assertNotIn("github_pat_supersecret", encoded)
         self.assertNotIn("api_key_configured", encoded)
