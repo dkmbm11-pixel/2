@@ -1488,7 +1488,7 @@ class UpdaterTests(unittest.TestCase):
         ):
             self.assertIn(marker, app)
         self.assertIn("entry_history.csv", readme)
-        self.assertIn("not uploaded to GitHub", readme)
+        self.assertIn("full local CSV history is never uploaded automatically", readme)
 
     def test_app_persists_api_key_with_windows_dpapi(self):
         root = Path(__file__).resolve().parent
