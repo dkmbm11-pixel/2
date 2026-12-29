@@ -146,8 +146,12 @@ def _live_trade_quality(snapshot):
     issues = []
     for name in ("spot", "futures"):
         row = markets.get(name) or {}
-        if not row.get("trade_connected") or not row.get("trade_fresh"):
-            issues.append("%s trade stream disconnected or stale" % name.upper())
+        if not row.get("trade_connected"):
+            issues.append("%s trade stream disconnected" % name.upper())
+        elif not row.get("trade_fresh"):
+            issues.append("%s trade stream stale (age %s ms)" % (
+                name.upper(), row.get("trade_age_ms", "unknown")
+            ))
         if row.get("trade_count_1m", 0) < MIN_REALTIME_TRADES_1M:
             issues.append("%s realtime trades below %d in 1M" % (name.upper(), MIN_REALTIME_TRADES_1M))
         if row.get("trade_count_5m", 0) < MIN_REALTIME_TRADES_5M:
@@ -163,12 +167,24 @@ def _live_market_quality(snapshot):
     issues = []
     for name in ("spot", "futures"):
         row = markets.get(name) or {}
-        if not row.get("book_connected") or not row.get("book_fresh"):
-            issues.append("%s bookTicker disconnected or stale" % name.upper())
-        if not row.get("depth_connected") or not row.get("depth_fresh"):
-            issues.append("%s depth stream disconnected or stale" % name.upper())
-        if not row.get("depth_synced") or not row.get("depth_ready"):
-            issues.append("%s depth order book not sequence-synced or has no usable levels" % name.upper())
+        if not row.get("book_connected"):
+            issues.append("%s bookTicker disconnected" % name.upper())
+        elif not row.get("book_fresh"):
+            issues.append("%s bookTicker stale (age %s ms)" % (
+                name.upper(), row.get("book_age_ms", "unknown")
+            ))
+        if not row.get("depth_connected"):
+            issues.append("%s depth stream disconnected" % name.upper())
+        elif not row.get("depth_fresh"):
+            issues.append("%s depth stream stale (age %s ms)" % (
+                name.upper(), row.get("depth_age_ms", "unknown")
+            ))
+        if not row.get("depth_synced"):
+            issues.append("%s depth book is not sequence-synced" % name.upper())
+        elif not row.get("depth_coverage"):
+            issues.append("%s depth book lacks usable 0.5%% coverage" % name.upper())
+        elif not row.get("depth_ready"):
+            issues.append("%s depth book is not ready for live use" % name.upper())
     return {"ok": len(issues) == 0, "issues": issues}
 
 
@@ -220,6 +236,9 @@ def _flow_direction(snapshot, direction):
         "realtime_trade_count_spot_1m": spot_live.get("trade_count_1m", 0),
         "realtime_trade_count_futures_1m": futures_live.get("trade_count_1m", 0),
         "source": "realtime Spot trade + Futures aggTrade" if live_quality["ok"] else "closed 1M Kline fallback (not Entry-valid)",
+        "spot_source": "realtime Spot trade" if live_quality["ok"] else "closed 1M Kline fallback",
+        "futures_source": "realtime Futures aggTrade" if live_quality["ok"] else "closed 1M Kline fallback",
+        "fallback_used": not live_quality["ok"],
         "confirmed": confirmed,
     }
 
