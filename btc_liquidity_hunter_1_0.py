@@ -680,7 +680,6 @@ class LiquidityHunterApp:
             history_header, text="Xóa lịch sử", command=self._clear_entry_history
         )
         self.entry_history_clear_button.pack(side="right")
-        self.entry_history_tree.bind("<Double-1>", lambda _event: self._view_entry_snapshot())
         history_table_frame = tk.Frame(history_panel, bg="#172231")
         history_table_frame.pack(fill="both", expand=True)
         self.entry_history_tree = ttk.Treeview(
@@ -721,6 +720,7 @@ class LiquidityHunterApp:
         history_x_scroll.grid(row=1, column=0, sticky="ew")
         history_table_frame.grid_rowconfigure(0, weight=1)
         history_table_frame.grid_columnconfigure(0, weight=1)
+        self.entry_history_tree.bind("<Double-1>", lambda _event: self._view_entry_snapshot())
 
         diagnostics = tk.Frame(self.root, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
         diagnostics.pack(fill="x", padx=14, pady=(0, 5))
