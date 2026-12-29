@@ -145,6 +145,8 @@ class RealtimeStreamTests(unittest.TestCase):
             "futures",
             '{"data":{"e":"bookTicker","b":"90000","B":"1.0","a":"90001","A":"0.8","E":1020000}}',
         )
+        # Simulate a delayed trade socket while bookTicker continues updating.
+        stream._state["futures"]["last_trade_received_monotonic_ms"] -= 20_000
         market = stream.snapshot(now_ms=1020000)["markets"]["futures"]
         self.assertTrue(market["book_fresh"])
         self.assertFalse(market["trade_fresh"])
@@ -176,6 +178,22 @@ class RealtimeStreamTests(unittest.TestCase):
         market = stream.snapshot(now_ms=1000000)["markets"]["futures"]
         self.assertTrue(market["trade_fresh"])
         self.assertEqual(market["trade_count_5m"], 1)
+        self.assertEqual(market["delta_5m_quote"], 12500.0)
+
+    def test_exchange_event_time_ahead_of_local_clock_does_not_mark_trade_stale(self):
+        stream = BinanceRealtimeStream()
+        stream._set_connection("futures", ("trade",), True)
+        event_time_ms = int(time.time() * 1000) + 3_000
+        stream._ingest(
+            "futures",
+            '{"data":{"e":"aggTrade","p":"50000","q":"0.25","m":false,"T":%d}}' % event_time_ms,
+        )
+        result = stream.snapshot()
+        market = result["markets"]["futures"]
+        self.assertTrue(market["trade_fresh"])
+        self.assertGreater(market["trade_event_time_ms"], result["as_of_ms"])
+        self.assertGreaterEqual(market["trade_age_ms"], 0)
+        self.assertLess(market["trade_age_ms"], 1_000)
         self.assertEqual(market["delta_5m_quote"], 12500.0)
 
     def test_futures_aggtrade_seller_initiated_is_negative(self):
@@ -290,6 +308,9 @@ class RealtimeStreamTests(unittest.TestCase):
         state["connected_depth"] = True
         state["last_depth_ms"] = 1_000_000
         state["last_book_ms"] = 1_000_000
+        now_mono = int(time.monotonic() * 1000)
+        state["last_depth_received_monotonic_ms"] = now_mono
+        state["last_book_received_monotonic_ms"] = now_mono
         state["depth_synced"] = True
         state["depth_update_id"] = 55
         state["depth_levels"] = {
@@ -300,6 +321,7 @@ class RealtimeStreamTests(unittest.TestCase):
         other = stream._state["futures"]
         other["connected_depth"] = True
         other["last_depth_ms"] = 1_000_000
+        other["last_depth_received_monotonic_ms"] = now_mono
         other["depth_synced"] = True
         other["depth_update_id"] = 55
         other["depth_levels"] = dict(state["depth_levels"])
@@ -369,6 +391,36 @@ class EngineTests(unittest.TestCase):
             snapshot["realtime"]["markets"][name]["depth_ready"] = True
             snapshot["realtime"]["markets"][name]["depth_coverage"] = True
         self.assertTrue(_live_market_quality(snapshot)["ok"])
+
+    def test_realtime_quality_diagnostics_distinguish_stale_from_disconnected(self):
+        snapshot = {"realtime": {"markets": {}}}
+        for name in ("spot", "futures"):
+            snapshot["realtime"]["markets"][name] = {
+                "trade_connected": True, "trade_fresh": False,
+                "trade_age_ms": 3_100, "trade_count_1m": 10, "trade_count_5m": 30,
+                "delta_1m_quote": 1.0, "delta_5m_quote": 2.0,
+                "book_connected": True, "book_fresh": True,
+                "depth_connected": True, "depth_fresh": True,
+                "depth_synced": True, "depth_coverage": True, "depth_ready": True,
+            }
+        trade_quality = _live_trade_quality(snapshot)
+        market_quality = _live_market_quality(snapshot)
+        self.assertTrue(any("trade stream stale" in issue for issue in trade_quality["issues"]))
+        self.assertFalse(any("trade stream disconnected" in issue for issue in trade_quality["issues"]))
+        self.assertTrue(market_quality["ok"])
+
+    def test_depth_fresh_but_not_ready_is_not_reported_as_unsynced(self):
+        snapshot = {"realtime": {"markets": {}}}
+        for name in ("spot", "futures"):
+            snapshot["realtime"]["markets"][name] = {
+                "book_connected": True, "book_fresh": True,
+                "depth_connected": True, "depth_fresh": True,
+                "depth_synced": True, "depth_coverage": True, "depth_ready": False,
+            }
+        quality = _live_market_quality(snapshot)
+        self.assertFalse(quality["ok"])
+        self.assertTrue(any("not ready for live use" in issue for issue in quality["issues"]))
+        self.assertFalse(any("not sequence-synced" in issue for issue in quality["issues"]))
 
     def test_derivatives_trend_uses_oi_taker_global_top_trader_and_funding_history(self):
         snapshot = {
