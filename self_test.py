@@ -1174,6 +1174,21 @@ class UpdaterTests(unittest.TestCase):
             self.assertIn(marker, app)
         self.assertIn('columns=("metric_a", "value_a", "metric_b", "value_b")', app)
 
+
+    def test_app_places_entry_core_left_and_binance_data_right_with_toggle(self):
+        root = Path(__file__).resolve().parent
+        app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
+        self.assertIn('self.entry_core_panel = score_panel', app)
+        self.assertIn('score_panel.grid(row=0, column=0', app)
+        self.assertIn('self.market_panel = market_panel', app)
+        self.assertIn('market_panel.grid(row=0, column=1', app)
+        self.assertIn('def _toggle_binance_data_panel(self):', app)
+        self.assertIn('text="Ẩn BINANCE DATA"', app)
+        self.assertIn('text="Hiện BINANCE DATA"', app)
+        self.assertNotIn("auto_trade_button", app)
+        self.assertNotIn("Auto Trade OFF", app)
+        self.assertIn('width=24, show="*"', app)
+
     def test_app_wires_live_inputs_into_engine_and_displays_data_quality(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
