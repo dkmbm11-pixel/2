@@ -1207,16 +1207,25 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn('columns=("metric_a", "value_a", "metric_b", "value_b")', app)
 
 
-    def test_app_places_entry_core_left_and_binance_data_right_with_toggle(self):
+    def test_app_keeps_entry_core_fixed_and_binance_data_as_hidden_floating_panel(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
         self.assertIn('self.entry_core_panel = score_panel', app)
         self.assertIn('score_panel.grid(row=0, column=0', app)
-        self.assertIn('self.market_panel = market_panel', app)
-        self.assertIn('market_panel.grid(row=0, column=1', app)
+        self.assertIn('self.binance_data_visible = False', app)
+        self.assertIn('self.market_window = tk.Toplevel(self.root)', app)
+        self.assertIn('self.market_window.withdraw()', app)
+        self.assertIn('self.market_window.protocol("WM_DELETE_WINDOW", self._hide_binance_data_panel)', app)
+        self.assertIn('market_panel = tk.Frame(self.market_window', app)
+        self.assertIn('market_panel.pack(fill="both", expand=True', app)
+        self.assertIn('def _position_binance_data_window(self):', app)
+        self.assertIn('def _hide_binance_data_panel(self):', app)
         self.assertIn('def _toggle_binance_data_panel(self):', app)
+        self.assertIn('self.market_window.deiconify()', app)
         self.assertIn('text="Ẩn BINANCE DATA"', app)
         self.assertIn('text="Hiện BINANCE DATA"', app)
+        self.assertNotIn('self.entry_core_panel.grid_configure(columnspan=2)', app)
+        self.assertNotIn('self.market_panel.grid(', app)
         self.assertNotIn("auto_trade_button", app)
         self.assertNotIn("Auto Trade OFF", app)
         self.assertIn('api_panel = tk.Frame(market_panel', app)
