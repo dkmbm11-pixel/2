@@ -354,7 +354,19 @@ class LiquidityHunterApp:
         self.signal_details = tk.Label(self.signal_card, text="Chưa có dữ liệu phân tích.",
                                        bg="#172231", fg="#d5dfeb", justify="left",
                                        anchor="w", font=("Segoe UI", 9))
-        self.signal_details.pack(fill="x", padx=12, pady=(0, 8))
+        self.signal_details.pack(fill="x", padx=12, pady=(0, 4))
+        self.early_warning_label = tk.Label(
+            self.signal_card, text="EARLY WARNING · NONE",
+            bg="#172231", fg="#93a7bd", justify="left", anchor="w",
+            font=("Segoe UI", 8, "bold"),
+        )
+        self.early_warning_label.pack(fill="x", padx=12, pady=(0, 2))
+        self.early_warning_details = tk.Label(
+            self.signal_card, text="Chưa có dấu hiệu cấu trúc sớm.",
+            bg="#172231", fg="#aab9c9", justify="left", anchor="w",
+            wraplength=1160, font=("Segoe UI", 8),
+        )
+        self.early_warning_details.pack(fill="x", padx=12, pady=(0, 8))
 
         content = tk.Frame(self.root, bg="#101722")
         content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
@@ -951,6 +963,37 @@ class LiquidityHunterApp:
             )
             detail += "Hệ thống không ép tạo tín hiệu khi thiếu xác nhận."
         self.signal_details.configure(text=detail)
+        early = analysis.get("early_candidate") or {}
+        if early.get("active"):
+            stage = early.get("stage", "STRUCTURE WATCH")
+            direction_text = early.get("direction", "—")
+            self.early_warning_label.configure(
+                text="%s · %s · %s" % (
+                    stage, direction_text, early.get("setup", "—")
+                ),
+                fg="#60a5fa" if stage == "EARLY CANDIDATE" else "#fbbf24",
+            )
+            early_reasons = early.get("reasons") or []
+            early_text = (
+                "Score hiện tại %s/100 · Giá %s · %s. "
+                "Chỉ là cảnh báo chuẩn bị, CHƯA phải tín hiệu vào lệnh."
+                % (
+                    early.get("score", 0), fmt_price(early.get("price")),
+                    "Delta 1M đã xác nhận" if early.get("live_1m_confirmed")
+                    else "đang chờ Delta 1M xác nhận",
+                )
+            )
+            if early_reasons:
+                early_text += "  " + " | ".join(early_reasons[:4])
+            self.early_warning_details.configure(text=early_text)
+        else:
+            self.early_warning_label.configure(
+                text="EARLY WARNING · NONE",
+                fg="#93a7bd",
+            )
+            self.early_warning_details.configure(
+                text="Chưa có dấu hiệu cấu trúc sớm đủ đáng chú ý."
+            )
         ticker = snapshot.get("ticker_24h", {})
         change = ticker.get("priceChangePercent")
         flow = snapshot.get("flow", {})
