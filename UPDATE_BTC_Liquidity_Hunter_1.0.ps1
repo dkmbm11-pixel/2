@@ -161,6 +161,32 @@ try {
         }
     }
 
+    # Trust the standard python.org install directory for a supported version.
+    # The selected interpreter is then validated by the real py_compile step before any files change.
+    if (-not $pythonCommand) {
+        foreach ($versionFolder in @('Python314', 'Python313', 'Python312', 'Python311')) {
+            foreach ($baseDirectory in @(
+                (Join-Path $env:LOCALAPPDATA 'Programs\Python'),
+                $env:ProgramFiles,
+                $env:ProgramW6432
+            )) {
+                if ($baseDirectory) {
+                    foreach ($folderName in @($versionFolder, ($versionFolder + '-64'))) {
+                        $standardCandidate = Join-Path (Join-Path $baseDirectory $folderName) 'python.exe'
+                        if (Test-Path -LiteralPath $standardCandidate -PathType Leaf) {
+                            $pythonCommand = $standardCandidate
+                            $pythonPrefix = @()
+                            Write-Host ('Selected supported Python install path: ' + $pythonCommand) -ForegroundColor Cyan
+                            break
+                        }
+                    }
+                }
+                if ($pythonCommand) { break }
+            }
+            if ($pythonCommand) { break }
+        }
+    }
+
     foreach ($commandName in @('py', 'py.exe')) {
         try {
             $commands = @(Get-Command $commandName -All -ErrorAction SilentlyContinue)
