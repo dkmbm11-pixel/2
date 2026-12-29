@@ -625,6 +625,225 @@ def _score_direction(snapshot, direction, bias):
     }
 
 
+
+def _early_live_1m_confirmation(snapshot, direction):
+    """Check fresh 1M WebSocket flow only; deliberately does not require 5M warm-up."""
+    markets = ((snapshot.get("realtime") or {}).get("markets") or {})
+    deltas = []
+    for name in ("spot", "futures"):
+        row = markets.get(name) or {}
+        delta = _num(row.get("delta_1m_quote"))
+        valid = (
+            row.get("trade_connected") and row.get("trade_fresh")
+            and row.get("trade_window_ready_1m")
+            and (row.get("trade_count_1m") or 0) >= MIN_REALTIME_TRADES_1M
+            and delta is not None
+        )
+        if not valid:
+            return {
+                "ready": False, "confirmed": False,
+                "aligned_count": 0, "opposed_count": 0,
+                "reason": "%s 1M WebSocket Delta chưa đủ dữ liệu mới" % name.upper(),
+            }
+        deltas.append(delta)
+    aligned = [
+        value > 0 if direction == "LONG" else value < 0
+        for value in deltas
+    ]
+    opposed = [
+        value < 0 if direction == "LONG" else value > 0
+        for value in deltas
+    ]
+    aligned_count = sum(aligned)
+    opposed_count = sum(opposed)
+    confirmed = aligned_count >= 1 and opposed_count < 2
+    return {
+        "ready": True, "confirmed": confirmed,
+        "aligned_count": aligned_count, "opposed_count": opposed_count,
+        "spot_delta_1m": deltas[0], "futures_delta_1m": deltas[1],
+        "reason": (
+            "Realtime Delta 1M xác nhận một phần/cùng hướng"
+            if confirmed else "Realtime Delta 1M chưa đồng thuận"
+        ),
+    }
+
+
+def _early_side_candidate(snapshot, direction, side_result, bias):
+    """Create a watch-only setup from early structure; never grants ENTRY readiness."""
+    if side_result.get("ready"):
+        return None
+    five = (snapshot.get("futures_klines") or {}).get("5m") or []
+    fifteen = (snapshot.get("futures_klines") or {}).get("15m") or []
+    one = (snapshot.get("futures_klines") or {}).get("1m") or []
+    if len(five) < 22 or len(fifteen) < 22 or not one:
+        return None
+
+    live_markets = ((snapshot.get("realtime") or {}).get("markets") or {})
+    live_price = (
+        _num((live_markets.get("futures") or {}).get("price"))
+        or _num((live_markets.get("spot") or {}).get("price"))
+        or _num(one[-1].get("close"))
+    )
+    if live_price is None or live_price <= 0:
+        return None
+
+    flow_1m = _early_live_1m_confirmation(snapshot, direction)
+    volume_ratio = _num(side_result.get("volume_ratio"), 0.0) or 0.0
+    cues = []
+    rank = 0
+
+    sweep = _sweep(five, direction)
+    breakout = _breakout(fifteen, direction)
+    if sweep:
+        cues.append("Có sweep/reclaim 5M tại vùng thanh khoản gần nhất")
+        rank = max(rank, 4)
+    if breakout:
+        cues.append("15M đã breakout kèm volume %.2fx" % breakout["volume_ratio"])
+        rank = max(rank, 4)
+
+    # Early sweep watch: the wick has taken a 20-bar extreme, but the candle
+    # has not closed far enough back through the level to qualify as a sweep.
+    if not sweep:
+        last = five[-1]
+        prior = five[-21:-1]
+        if direction == "LONG":
+            level = min(bar["low"] for bar in prior)
+            forming = (
+                last["low"] < level
+                and level * 0.9985 <= last["close"] <= level
+                and (last["close"] >= last["open"] or live_price > last["close"])
+            )
+        else:
+            level = max(bar["high"] for bar in prior)
+            forming = (
+                last["high"] > level
+                and level <= last["close"] <= level * 1.0015
+                and (last["close"] <= last["open"] or live_price < last["close"])
+            )
+        if forming:
+            cues.append("Râu nến 5M vừa quét vùng cực trị; reclaim đang hình thành")
+            rank = max(rank, 3)
+
+    # Breakout preparation: price is close to the prior 20-bar 15M boundary.
+    if not breakout:
+        last15 = fifteen[-1]
+        prior15 = fifteen[-21:-1]
+        if direction == "LONG":
+            level = max(bar["high"] for bar in prior15)
+            distance = (level - live_price) / level
+        else:
+            level = min(bar["low"] for bar in prior15)
+            distance = (live_price - level) / level
+        near_level = -0.002 <= distance <= 0.0015
+        if near_level and (volume_ratio >= 1.10 or flow_1m["confirmed"]):
+            cues.append(
+                "Giá đang áp sát vùng breakout 15M (cách %.3f%%)"
+                % (abs(distance) * 100.0)
+            )
+            rank = max(rank, 2)
+
+    # Absorption watch uses fresh Futures 1M Delta while the complete 5M
+    # window is still warming up; this is a warning, not an Entry confirmation.
+    futures_live = live_markets.get("futures") or {}
+    futures_1m = _num(futures_live.get("delta_1m_quote"))
+    futures_1m_ok = (
+        futures_live.get("trade_connected") and futures_live.get("trade_fresh")
+        and futures_live.get("trade_window_ready_1m")
+        and (futures_live.get("trade_count_1m") or 0) >= MIN_REALTIME_TRADES_1M
+        and futures_1m is not None
+    )
+    last5 = five[-1]
+    prior5 = five[-12:-1]
+    if futures_1m_ok and len(prior5) >= 10:
+        prior_low = min(bar["low"] for bar in prior5)
+        prior_high = max(bar["high"] for bar in prior5)
+        if direction == "LONG":
+            absorbing = (
+                futures_1m < 0
+                and last5["low"] >= prior_low * 0.9995
+                and last5["close"] >= five[-2]["close"]
+            )
+        else:
+            absorbing = (
+                futures_1m > 0
+                and last5["high"] <= prior_high * 1.0005
+                and last5["close"] <= five[-2]["close"]
+            )
+        if absorbing:
+            cues.append("Có dấu hiệu hấp thụ lực bán/mua; chờ xác nhận tiếp")
+            rank = max(rank, 3)
+
+    if side_result.get("setup") == "ABSORPTION":
+        cues.append("Có dấu hiệu absorption theo cửa sổ realtime hiện tại")
+        rank = max(rank, 3)
+
+    if not cues:
+        return None
+
+    if flow_1m["confirmed"]:
+        rank += 2
+        stage = "EARLY CANDIDATE"
+        cues.append("Spot/Futures realtime Delta 1M xác nhận sớm")
+    else:
+        stage = "STRUCTURE WATCH"
+        cues.append(flow_1m["reason"])
+
+    if bias == direction:
+        rank += 1
+    else:
+        cues.append("Đang ngược bias %s; cần xác nhận đảo chiều rõ hơn" % bias)
+
+    return {
+        "active": True,
+        "direction": direction,
+        "stage": stage,
+        "setup": side_result.get("setup") or "EARLY STRUCTURE",
+        "score": int(side_result.get("score") or 0),
+        "rank": rank,
+        "price": live_price,
+        "live_1m_confirmed": bool(flow_1m["confirmed"]),
+        "entry_ready": False,
+        "reasons": cues[:5],
+    }
+
+
+def _build_early_candidate(snapshot, bias, long_result, short_result):
+    """Select one non-trading preparation warning and suppress conflicting sides."""
+    candidates = [
+        item for item in (
+            _early_side_candidate(snapshot, "LONG", long_result, bias),
+            _early_side_candidate(snapshot, "SHORT", short_result, bias),
+        ) if item
+    ]
+    if not candidates:
+        return {
+            "active": False, "direction": "—", "stage": "NONE",
+            "setup": "NONE", "score": 0, "live_1m_confirmed": False,
+            "entry_ready": False, "reasons": ["Chưa có cấu trúc sớm đáng chú ý"],
+        }
+    candidates.sort(key=lambda item: (item["rank"], item["score"]), reverse=True)
+    if (
+        len(candidates) == 2
+        and candidates[0]["rank"] - candidates[1]["rank"] <= 1
+        and abs(candidates[0]["score"] - candidates[1]["score"]) < 8
+    ):
+        return {
+            "active": True, "direction": "BOTH", "stage": "MIXED WATCH",
+            "setup": "CONFLICTING STRUCTURE",
+            "score": max(item["score"] for item in candidates),
+            "live_1m_confirmed": False, "entry_ready": False,
+            "reasons": [
+                "Cả LONG và SHORT đều có dấu hiệu sớm; chưa chọn hướng.",
+                "LONG: " + " / ".join(candidates[0]["reasons"][:2]),
+                "SHORT: " + " / ".join(candidates[1]["reasons"][:2]),
+                "Chờ một phía vượt trội và xác nhận thêm.",
+            ],
+        }
+    best = dict(candidates[0])
+    best.pop("rank", None)
+    return best
+
+
 def analyze_market(snapshot):
     """Return one best actionable side or WAIT. Never creates more than one entry."""
     bias = market_bias(snapshot)
@@ -639,6 +858,15 @@ def analyze_market(snapshot):
     else:
         decision = "WAIT"
         signal = best
+    early_candidate = _build_early_candidate(
+        snapshot, bias, long_result, short_result
+    )
+    if decision == "ENTRY READY":
+        early_candidate = {
+            "active": False, "direction": "—", "stage": "ENTRY READY",
+            "setup": "NONE", "score": 0, "live_1m_confirmed": False,
+            "entry_ready": True, "reasons": ["Tín hiệu đã đạt điều kiện ENTRY READY"],
+        }
     price = None
     for market in ("futures_klines", "spot_klines"):
         bars = snapshot.get(market, {}).get("1m", [])
@@ -648,6 +876,7 @@ def analyze_market(snapshot):
     return {
         "decision": decision,
         "signal": signal,
+        "early_candidate": early_candidate,
         "long": long_result,
         "short": short_result,
         "bias": bias,
