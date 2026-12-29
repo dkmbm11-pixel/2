@@ -12,6 +12,7 @@ import credential_store
 import github_report
 from market_data import BinanceMarketData
 from btc_liquidity_hunter_1_0 import (
+    build_entry_context_snapshot, build_entry_history_record,
     clear_entry_history_file, load_entry_history_file, save_entry_history_file,
 )
 
@@ -1264,6 +1265,7 @@ class UpdaterTests(unittest.TestCase):
                     "tp1": 48400.0 + index,
                     "tp2": 48800.0 + index,
                     "score": 80 + (index % 15),
+                    "snapshot_json": "",
                 }
                 for index in range(125)
             ]
@@ -1273,6 +1275,105 @@ class UpdaterTests(unittest.TestCase):
             clear_entry_history_file(path)
             self.assertFalse(path.exists())
             self.assertEqual(load_entry_history_file(path), [])
+
+    def test_entry_history_loads_legacy_rows_and_rewrites_snapshot_column(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "entry_history.csv"
+            path.write_text(
+                "timestamp,direction,setup,entry,stop_loss,tp1,tp2,score\\n"
+                "2026-12-29 10:00:00,SHORT,BREAKOUT,48321.4,48977.05,47337.92,46682.26,79\\n",
+                encoding="utf-8",
+            )
+            records = load_entry_history_file(path)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["direction"], "SHORT")
+            self.assertEqual(records[0]["snapshot_json"], "")
+            save_entry_history_file(records, path)
+            with path.open("r", encoding="utf-8", newline="") as handle:
+                self.assertEqual(next(csv.reader(handle)), [
+                    "timestamp", "direction", "setup", "entry", "stop_loss",
+                    "tp1", "tp2", "score", "snapshot_json",
+                ])
+            self.assertEqual(load_entry_history_file(path), records)
+
+    def test_entry_snapshot_captures_binance_market_state_and_entry_reasons(self):
+        market_snapshot = {
+            "symbol": "BTCUSDT", "as_of_ms": 1798500000000, "critical_ok": True,
+            "ticker_24h": {"priceChangePercent": "1.25", "quoteVolume": "123456"},
+            "flow": {
+                "spot": {"delta_1m_quote": 101.0, "delta_5m_quote": 501.0, "delta_15m_quote": 1501.0, "source": "REST"},
+                "futures": {"delta_1m_quote": -201.0, "delta_5m_quote": -601.0, "delta_15m_quote": -1601.0, "source": "REST"},
+            },
+            "realtime": {"markets": {
+                "spot": {
+                    "price": 48321.4, "trade_connected": True, "trade_fresh": True,
+                    "trade_window_ready_1m": True, "trade_window_ready_5m": True,
+                    "trade_window_ready_15m": False, "delta_1m_quote": 9000.0,
+                    "delta_5m_quote": 18000.0, "delta_15m_quote": None,
+                    "trade_count_1m": 12, "trade_count_5m": 75,
+                    "depth_synced": True, "depth_ready": True, "depth_coverage": True,
+                    "depth": {"mid": 48321.0, "best_bid": 48320.5, "best_ask": 48321.5,
+                              "spread_pct": 0.002, "bid_qty_0_5pct": 12.0,
+                              "ask_qty_0_5pct": 8.0, "imbalance": 0.2,
+                              "levels_covered_0_5pct": True, "source": "WebSocket"},
+                },
+                "futures": {
+                    "price": 48321.4, "trade_connected": True, "trade_fresh": True,
+                    "trade_window_ready_1m": True, "trade_window_ready_5m": True,
+                    "trade_window_ready_15m": True, "delta_1m_quote": -15000.0,
+                    "delta_5m_quote": -25000.0, "delta_15m_quote": -60000.0,
+                    "trade_count_1m": 18, "trade_count_5m": 91,
+                    "depth_synced": True, "depth_ready": True, "depth_coverage": True,
+                    "depth": {"mid": 48321.0, "best_bid": 48320.5, "best_ask": 48321.5,
+                              "spread_pct": 0.002, "bid_qty_0_5pct": 20.0,
+                              "ask_qty_0_5pct": 13.0, "imbalance": 0.21,
+                              "levels_covered_0_5pct": True, "source": "WebSocket"},
+                },
+            }},
+            "open_interest": {
+                "current": 1000.0, "change_5m_pct": 0.5,
+                "change_15m_pct": 0.8, "change_1h_pct": 1.2,
+                "history": [{"timestamp": 123, "sumOpenInterest": "1000"}],
+            },
+            "funding": {
+                "rate": 0.0001, "mark_price": 48322.0, "index_price": 48320.0,
+                "change_since_previous": 0.00002, "change_3_observations": 0.00003,
+                "history_count": 13, "history": [{"timestamp": 234, "fundingRate": "0.0001"}],
+            },
+            "taker_ratio": {"buySellRatio": 0.95, "timestamp": 345, "change_15m_pct": -2.0},
+            "global_long_short": {"longShortRatio": 1.1, "longAccount": 0.52, "shortAccount": 0.48},
+            "top_trader_account": {"longShortRatio": 0.8, "longAccount": 0.44, "shortAccount": 0.56},
+            "top_trader_position": {"longShortRatio": 0.75, "longAccount": 0.43, "shortAccount": 0.57},
+            "data_quality": {"ok": True, "missing": [], "endpoint_latency_ms": {"oi": 90}},
+            "missing_required": [], "optional_missing": [],
+            "spot_klines": {"1h": [{"open": 48200, "high": 48400, "low": 48100, "close": 48321.4, "volume": 20, "close_time_ms": 200}]},
+            "futures_klines": {"5m": [{"open": 48300, "high": 48400, "low": 48200, "close": 48321.4, "volume": 30, "close_time_ms": 300}]},
+        }
+        analysis = {
+            "decision": "ENTRY READY", "bias": "BEARISH", "price": 48321.4,
+            "min_entry_score": 76, "entry_data_ok": True,
+            "signal": {
+                "direction": "SHORT", "setup": "BREAKOUT", "entry": 48321.4,
+                "stop_loss": 48977.05, "tp1": 47337.92, "tp2": 46682.26,
+                "score": 79, "reasons": ["Futures Delta âm"],
+            },
+            "long": {"score": 52, "setup": "NONE", "ready": False, "reasons": ["LONG blocked"]},
+            "short": {"score": 79, "setup": "BREAKOUT", "ready": True, "reasons": ["Delta confirms"]},
+        }
+        record = build_entry_history_record(
+            analysis, snapshot=market_snapshot, timestamp="2026-12-29 10:00:00"
+        )
+        self.assertIsNotNone(record)
+        context = json.loads(record["snapshot_json"])
+        self.assertEqual(context["signal"]["direction"], "SHORT")
+        self.assertEqual(context["signal"]["score"], 79)
+        self.assertEqual(context["derivatives"]["open_interest"]["change_5m_pct"], 0.5)
+        self.assertEqual(context["derivatives"]["funding"]["rate"], 0.0001)
+        self.assertEqual(context["derivatives"]["top_trader_position"]["longShortRatio"], 0.75)
+        self.assertEqual(context["liquidity_realtime"]["futures"]["depth_0_5pct"]["imbalance"], 0.21)
+        self.assertEqual(context["flow"]["spot"]["1m"]["value"], 9000.0)
+        self.assertEqual(context["candles_last_2"]["futures"]["5m"][0]["close"], 48321.4)
+        self.assertTrue(context["data_quality"]["critical_ok"])
 
     def test_entry_history_csv_rejects_malformed_rows_without_overwriting(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1300,11 +1401,15 @@ class UpdaterTests(unittest.TestCase):
             'text="Xóa lịch sử"',
             'text="ENTRY HISTORY · ENTRY READY ONLY"',
             'self.entry_history_limit = 100',
-            'self._record_entry_history(analysis)',
+            'self._record_entry_history(snapshot, analysis)',
             'analysis.get("decision") != "ENTRY READY"',
             'messagebox.askyesno(',
             'entry_history.csv',
-            'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score")',
+            "snapshot_json",
+            "build_entry_context_snapshot",
+            "def _view_entry_snapshot(self)",
+            'text="Xem snapshot"',
+            'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score", "context")',
         ):
             self.assertIn(marker, app)
         self.assertIn("entry_history.csv", readme)
