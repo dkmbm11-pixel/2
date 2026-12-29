@@ -228,12 +228,8 @@ try {
         }
     }
 
-    # Select the installed supported interpreter from the exact executable paths already detected.
-    # This avoids PowerShell's native process exit-code handling for Python executables.
-    if (-not $pythonCommand) {
-        foreach ($versionFolder in @('Python313', 'Python312', 'Python314', 'Python311')) {
-            foreach ($candidate in $executableCandidates) {
-                $pattern = '(?i)' + [regex]::Escape($versionFolder) + '(-64)?[\\/]+python\.exe        try {
+    foreach ($commandName in @('python', 'python.exe', 'python3', 'python3.exe')) {
+        try {
             $commands = @(Get-Command $commandName -All -ErrorAction SilentlyContinue)
             foreach ($command in $commands) {
                 if ($command.CommandType -eq 'Application' -and $command.Source -and
@@ -253,6 +249,26 @@ try {
         } catch {}
     }
 
+    # Select Python 3.13 (or another supported install) by its detected path.
+    # The real py_compile call below validates that the selected executable can run.
+    if (-not $pythonCommand) {
+        foreach ($versionFolder in @('Python313', 'Python312', 'Python314', 'Python311')) {
+            $versionPath = '\' + $versionFolder.ToLowerInvariant() + '\'
+            $versionPath64 = '\' + $versionFolder.ToLowerInvariant() + '-64\'
+            foreach ($candidate in $executableCandidates) {
+                $lowerCandidate = $candidate.ToLowerInvariant()
+                if (($lowerCandidate.Contains($versionPath) -or $lowerCandidate.Contains($versionPath64)) -and
+                    $lowerCandidate.EndsWith('\python.exe') -and
+                    (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+                    $pythonCommand = $candidate
+                    $pythonPrefix = @()
+                    Write-Host ('Selected Python by detected install path: ' + $pythonCommand) -ForegroundColor Cyan
+                    break
+                }
+            }
+            if ($pythonCommand) { break }
+        }
+    }
     # Include per-user and machine-wide Python registry registrations.
     foreach ($registryRoot in @(
         'HKCU:\Software\Python\PythonCore',
