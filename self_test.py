@@ -1270,7 +1270,7 @@ class UpdaterTests(unittest.TestCase):
     def test_app_wires_github_report_button_and_background_upload(self):
         root = Path(__file__).resolve().parent
         app = (root / "btc_liquidity_hunter_1_0.py").read_text(encoding="utf-8")
-        updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        manifest = json.loads((root / "update_manifest.json").read_text(encoding="utf-8"))
         launcher = (root / "START_BTC_Liquidity_Hunter_1.0.bat").read_text(encoding="utf-8")
         report_module = (root / "github_report.py").read_text(encoding="utf-8")
         self.assertIn('text="↑ Up Report"', app)
@@ -1278,7 +1278,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("upload_diagnostic_report(report, token)", app)
         self.assertIn("save_github_token(token)", app)
         self.assertIn("def upload_diagnostic_report", report_module)
-        self.assertIn("github_report.py", updater)
+        self.assertIn("github_report.py", manifest["payload_files"])
         self.assertIn("import github_report", launcher)
 
     def test_desktop_app_has_no_coinglass_ui_or_browser_launcher(self):
