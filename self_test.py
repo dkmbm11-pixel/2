@@ -1147,6 +1147,18 @@ class UpdaterTests(unittest.TestCase):
         ):
             self.assertIn(marker, readme)
 
+    def test_updater_discovers_python_launcher_commands_registry_and_common_paths(self):
+        root = Path(__file__).resolve().parent
+        updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        self.assertIn("Get-Command $commandName -All", updater)
+        self.assertIn("where.exe $commandName", updater)
+        self.assertIn("HKCU:\\Software\\Python\\PythonCore", updater)
+        self.assertIn("HKLM:\\Software\\Python\\PythonCore", updater)
+        self.assertIn("Programs\\Python", updater)
+        self.assertIn("No suitable Python runtime found.", updater)
+        self.assertIn("Required: Python 3.11-3.14, 64-bit", updater)
+        self.assertFalse(any(ord(char) > 127 for char in updater))
+
     def test_update_manifest_contains_only_root_level_payload_files(self):
         root = Path(__file__).resolve().parent
         manifest = json.loads((root / "update_manifest.json").read_text(encoding="utf-8"))
