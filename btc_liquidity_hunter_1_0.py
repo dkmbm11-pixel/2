@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""BTC Liquidity Hunter 1.0 - public API, RAM-only signal dashboard."""
+"""BTC Liquidity Hunter 1.0 - RAM market data with local CSV entry history."""
 from __future__ import annotations
 
+import csv
 import os
 import sys
 import threading
 import traceback
 import math
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from datetime import datetime, timezone
@@ -99,6 +101,106 @@ def entry_history_fingerprint(record):
         return None
 
 
+
+ENTRY_HISTORY_FIELDS = (
+    "timestamp", "direction", "setup", "entry", "stop_loss", "tp1", "tp2", "score",
+)
+
+
+def entry_history_file_path():
+    """Keep the human-readable signal log beside the desktop application."""
+    return Path(__file__).resolve().with_name("entry_history.csv")
+
+
+def _normalize_entry_history_record(record):
+    if not isinstance(record, dict):
+        return None
+    direction = str(record.get("direction") or "")
+    if direction not in ("LONG", "SHORT"):
+        return None
+    try:
+        prices = {
+            key: float(record.get(key))
+            for key in ("entry", "stop_loss", "tp1", "tp2")
+        }
+        score = int(record.get("score"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(value) and value > 0 for value in prices.values()):
+        return None
+    if score < 0 or score > 100:
+        return None
+    timestamp = str(record.get("timestamp") or "").strip()
+    setup = str(record.get("setup") or "—").strip() or "—"
+    if not timestamp:
+        return None
+    return {
+        "timestamp": timestamp,
+        "direction": direction,
+        "setup": setup,
+        "entry": prices["entry"],
+        "stop_loss": prices["stop_loss"],
+        "tp1": prices["tp1"],
+        "tp2": prices["tp2"],
+        "score": score,
+    }
+
+
+def load_entry_history_file(path=None):
+    """Load the complete persisted signal history; the UI shows its newest 100 rows."""
+    target = Path(path) if path is not None else entry_history_file_path()
+    if not target.exists():
+        return []
+    with target.open("r", newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames != list(ENTRY_HISTORY_FIELDS):
+            raise ValueError("ENTRY history CSV has an unexpected header.")
+        records = []
+        for line_number, row in enumerate(reader, start=2):
+            record = _normalize_entry_history_record(row)
+            if record is None:
+                raise ValueError("Invalid ENTRY history CSV row %d." % line_number)
+            records.append(record)
+    return records
+
+
+def save_entry_history_file(records, path=None):
+    """Atomically replace the local CSV so a crash cannot leave a half-written file."""
+    target = Path(path) if path is not None else entry_history_file_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = target.with_name(target.name + ".tmp")
+    try:
+        with temp_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(
+                handle, fieldnames=ENTRY_HISTORY_FIELDS, extrasaction="ignore",
+                lineterminator="\\n",
+            )
+            writer.writeheader()
+            for row in records:
+                normalized = _normalize_entry_history_record(row)
+                if normalized is None:
+                    raise ValueError("Cannot save an invalid ENTRY history record.")
+                writer.writerow(normalized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(str(temp_path), str(target))
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+    return target
+
+
+def clear_entry_history_file(path=None):
+    target = Path(path) if path is not None else entry_history_file_path()
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        pass
+    return target
+
+
 def utc_text(ms):
     try:
         return datetime.fromtimestamp(float(ms) / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -131,13 +233,24 @@ class LiquidityHunterApp:
         self.auto_scan = tk.BooleanVar(value=True)
         self.last_snapshot = None
         self.last_analysis = None
-        self.entry_history_records = []
+        self.entry_history_path = entry_history_file_path()
         self.entry_history_limit = 100
+        self.entry_history_file_error = ""
+        self.entry_history_load_error = ""
+        try:
+            self.entry_history_records = load_entry_history_file(self.entry_history_path)
+        except (OSError, csv.Error, ValueError) as exc:
+            self.entry_history_records = []
+            self.entry_history_load_error = str(exc)
         self.entry_history_sequence = 0
-        self._last_entry_fingerprint = None
+        self._last_entry_fingerprint = (
+            entry_history_fingerprint(self.entry_history_records[0])
+            if self.entry_history_records else None
+        )
         self.scan_count = 0
         self._timer_id = None
         self._build_ui()
+        self._restore_entry_history_table()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._schedule_realtime_tick()
         self._set_status("Đang khởi tạo — Binance API, không lưu database.")
@@ -351,7 +464,7 @@ class LiquidityHunterApp:
             bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")
         ).pack(side="left")
         self.entry_history_count_label = tk.Label(
-            history_header, text="0 / 100 · RAM", bg="#172231", fg="#90a3b8",
+            history_header, text="0 total · CSV", bg="#172231", fg="#90a3b8",
             font=("Segoe UI", 7)
         )
         self.entry_history_count_label.pack(side="right", padx=(4, 6))
@@ -737,7 +850,38 @@ class LiquidityHunterApp:
             self.request_scan("Lịch tự động 10 giây")
         self._schedule_next_scan()
 
+    def _insert_entry_history_row(self, record, at_top=False):
+        self.entry_history_sequence += 1
+        iid = "entry_%d" % self.entry_history_sequence
+        self.entry_history_tree.insert(
+            "", 0 if at_top else "end", iid=iid, tags=(record["direction"],),
+            values=(
+                record["timestamp"], record["direction"], record["setup"],
+                fmt_price(record["entry"]), fmt_price(record["stop_loss"]),
+                fmt_price(record["tp1"]), fmt_price(record["tp2"]), record["score"],
+            ),
+        )
+
+    def _update_entry_history_count(self):
+        if self.entry_history_load_error:
+            suffix = "FILE READ ERROR"
+        elif self.entry_history_file_error:
+            suffix = "FILE WRITE ERROR"
+        else:
+            suffix = "CSV"
+        self.entry_history_count_label.configure(
+            text="%d total · %s" % (len(self.entry_history_records), suffix)
+        )
+
+    def _restore_entry_history_table(self):
+        # Persist the full history in CSV, but keep the dashboard table compact.
+        for record in reversed(self.entry_history_records[:self.entry_history_limit]):
+            self._insert_entry_history_row(record)
+        self._update_entry_history_count()
+
     def _record_entry_history(self, analysis):
+        if self.entry_history_load_error:
+            return
         record = build_entry_history_record(analysis)
         if record is None:
             return
@@ -746,40 +890,38 @@ class LiquidityHunterApp:
             return
         self._last_entry_fingerprint = fingerprint
         self.entry_history_records.insert(0, record)
-        if len(self.entry_history_records) > self.entry_history_limit:
-            self.entry_history_records = self.entry_history_records[:self.entry_history_limit]
-        self.entry_history_sequence += 1
-        iid = "entry_%d" % self.entry_history_sequence
-        self.entry_history_tree.insert(
-            "", 0, iid=iid, tags=(record["direction"],),
-            values=(
-                record["timestamp"], record["direction"], record["setup"],
-                fmt_price(record["entry"]), fmt_price(record["stop_loss"]),
-                fmt_price(record["tp1"]), fmt_price(record["tp2"]), record["score"],
-            ),
-        )
+        self._insert_entry_history_row(record, at_top=True)
         rows = self.entry_history_tree.get_children()
         while len(rows) > self.entry_history_limit:
             self.entry_history_tree.delete(rows[-1])
             rows = self.entry_history_tree.get_children()
-        self.entry_history_count_label.configure(
-            text="%d / %d · RAM" % (len(self.entry_history_records), self.entry_history_limit)
-        )
+        try:
+            save_entry_history_file(self.entry_history_records, self.entry_history_path)
+            self.entry_history_file_error = ""
+        except (OSError, csv.Error, ValueError) as exc:
+            self.entry_history_file_error = str(exc)
+            self._set_status("Không ghi được ENTRY history CSV: " + str(exc))
+        self._update_entry_history_count()
 
     def _clear_entry_history(self):
         if not messagebox.askyesno(
             "Xóa lịch sử ENTRY",
-            "Xóa toàn bộ lịch sử ENTRY READY trong phiên chạy hiện tại?",
+            "Xóa toàn bộ ENTRY HISTORY trên bảng và file entry_history.csv?",
         ):
+            return
+        try:
+            clear_entry_history_file(self.entry_history_path)
+        except OSError as exc:
+            messagebox.showerror("Không xóa được lịch sử", str(exc))
             return
         self.entry_history_records.clear()
         self.entry_history_tree.delete(*self.entry_history_tree.get_children())
+        self.entry_history_load_error = ""
+        self.entry_history_file_error = ""
         current_record = build_entry_history_record(self.last_analysis or {}, timestamp="")
         self._last_entry_fingerprint = entry_history_fingerprint(current_record)
-        self.entry_history_count_label.configure(
-            text="0 / %d · RAM" % self.entry_history_limit
-        )
-        self._set_status("Đã xóa lịch sử ENTRY trong RAM.", good=True)
+        self._update_entry_history_count()
+        self._set_status("Đã xóa lịch sử ENTRY và file CSV.", good=True)
 
     def _render(self, snapshot, analysis):
         self._record_entry_history(analysis)
