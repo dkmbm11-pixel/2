@@ -1157,6 +1157,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("$pythonCommand = $environmentPython", updater)
         self.assertIn("Accepted launcher-verified Python:", updater)
         self.assertIn("Selected supported Python install path:", updater)
+        self.assertIn("Selected supported Python from detected executable list:", updater)
+        self.assertIn("BTC_LIQUIDITY_HUNTER_UPDATER_V3", updater)
         self.assertIn("Python314", updater)
         self.assertIn("Python313", updater)
         self.assertIn("EnableDelayedExpansion", launcher)
