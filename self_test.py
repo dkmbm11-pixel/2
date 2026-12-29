@@ -1125,7 +1125,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertNotIn("source validation failed:", updater.lower())
         self.assertIn('-File "%~dp0UPDATE_BTC_Liquidity_Hunter_1.0.ps1"', launcher)
         self.assertNotIn('-InstallRoot "%~dp0"', launcher)
-        self.assertIn("$InstallRoot = (Get-Location).Path", updater)
+        self.assertIn("$rootCandidates = @($InstallRoot, $env:BTC_LH_INSTALL_ROOT, $PSScriptRoot, (Get-Location).Path)", updater)
         self.assertNotIn('-Command "', launcher)
         self.assertNotIn("@runArgs", launcher)
         self.assertNotIn("codeload.github.com", launcher)
