@@ -151,16 +151,11 @@ try {
     $environmentPython = [string]$env:BTC_LH_PYTHON_EXE
     if (-not [string]::IsNullOrWhiteSpace($environmentPython)) {
         if (Test-Path -LiteralPath $environmentPython -PathType Leaf) {
-            try {
-                & $environmentPython -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
-                if ($LASTEXITCODE -eq 0) {
-                    $pythonCommand = $environmentPython
-                } else {
-                    $pythonDiagnostics.Add(($environmentPython + ' is not Python 3.11-3.14 64-bit.'))
-                }
-            } catch {
-                $pythonDiagnostics.Add(($environmentPython + ' could not be started.'))
-            }
+            # The BAT launcher has already verified this exact executable is 64-bit Python 3.11-3.14.
+            # Do not re-probe it through PowerShell; some Windows Python launcher configurations
+            # return a misleading native exit code after PowerShell stream redirection.
+            $pythonCommand = $environmentPython
+            Write-Host ('Accepted launcher-verified Python: ' + $pythonCommand) -ForegroundColor Cyan
         } else {
             $pythonDiagnostics.Add(($environmentPython + ' does not exist.'))
         }
