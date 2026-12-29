@@ -1107,17 +1107,35 @@ class GitHubReportTests(unittest.TestCase):
 
 
 class UpdaterTests(unittest.TestCase):
-    def test_updater_script_and_readme_markers_are_encoding_safe(self):
+    def test_updater_uses_manifest_archive_staging_and_rollback(self):
         root = Path(__file__).resolve().parent
         updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        launcher = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.bat").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8")
+        manifest = json.loads((root / "update_manifest.json").read_text(encoding="utf-8"))
 
         self.assertTrue(updater.isascii(), "PowerShell updater must remain ASCII-only for Windows PowerShell 5")
-        readme_marker_line = next(
-            (line for line in updater.splitlines() if "@{Name='README';File='README.md';" in line),
-            None,
-        )
-        self.assertIsNotNone(readme_marker_line)
+        self.assertIn("BTC_LIQUIDITY_HUNTER_UPDATER_V2", updater)
+        self.assertIn("Expand-Archive", updater)
+        self.assertIn("update_manifest.json", updater)
+        self.assertIn("py_compile", updater)
+        self.assertIn("update_backups", updater)
+        self.assertIn("Restoring the previous application files", updater)
+        self.assertNotIn("Markers=@(", updater)
+        self.assertNotIn("source validation failed:", updater.lower())
+        self.assertIn("BTC_LIQUIDITY_HUNTER_UPDATER_V2", launcher)
+        self.assertIn("codeload.github.com", launcher)
+        self.assertIn("-InstallRoot", launcher)
+
+        self.assertEqual(manifest["schema_version"], 1)
+        payload = set(manifest["payload_files"])
+        python_files = set(manifest["python_files"])
+        self.assertTrue(set(python_files).issubset(payload))
+        self.assertIn(manifest["app_entry"], payload)
+        self.assertIn(manifest["test_entry"], payload)
+        self.assertIn("btc_liquidity_hunter_1_0.py", python_files)
+        self.assertIn("signal_engine.py", python_files)
+
         for marker in (
             "No CoinGlass, browser automation, Chrome/CDP integration",
             "Futures uses separate public routes",
@@ -1128,6 +1146,17 @@ class UpdaterTests(unittest.TestCase):
             "X-MBX-APIKEY",
         ):
             self.assertIn(marker, readme)
+
+    def test_update_manifest_contains_only_root_level_payload_files(self):
+        root = Path(__file__).resolve().parent
+        manifest = json.loads((root / "update_manifest.json").read_text(encoding="utf-8"))
+        payload = manifest["payload_files"]
+        self.assertEqual(len(payload), len(set(payload)))
+        for relative in payload:
+            self.assertEqual(Path(relative).name, relative)
+            self.assertNotIn("/", relative)
+            self.assertNotIn("\\", relative)
+            self.assertTrue((root / relative).is_file(), relative)
 
 
     def test_app_market_panel_contains_all_four_metric_groups(self):
