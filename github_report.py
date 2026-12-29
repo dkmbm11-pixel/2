@@ -325,3 +325,145 @@ def upload_diagnostic_report(report, token):
         "commit_url": commit.get("html_url"),
         "size_bytes": len(report_bytes),
     }
+
+
+ENTRY_SNAPSHOT_DIRECTORY = "snapshots/btc-liquidity-hunter"
+
+
+def _sanitize_entry_snapshot_value(value, secrets=(), key_name=""):
+    """Remove credential-like fields and redact secrets before any public upload."""
+    if re.search(
+        r"(?i)(api[_-]?key|github[_-]?token|access[_-]?token|authorization|password|client[_-]?secret)",
+        str(key_name),
+    ):
+        return None
+    if isinstance(value, dict):
+        output = {}
+        for key, item in value.items():
+            clean = _sanitize_entry_snapshot_value(item, secrets, str(key))
+            if clean is not None:
+                output[str(key)] = clean
+        return output
+    if isinstance(value, (list, tuple)):
+        return [
+            clean for clean in (
+                _sanitize_entry_snapshot_value(item, secrets, key_name)
+                for item in value
+            ) if clean is not None
+        ]
+    if isinstance(value, str):
+        return _safe_text(value, secrets)
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else None
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    return _safe_text(value, secrets)
+
+
+def upload_entry_snapshot(snapshot, entry, token, secrets=()):
+    """Upload only the selected ENTRY row and its captured market snapshot."""
+    token = (token or "").strip()
+    if not token:
+        raise GitHubReportError("GitHub upload token is missing.")
+    if not isinstance(snapshot, dict) or not snapshot:
+        raise GitHubReportError("The selected ENTRY has no market snapshot to upload.")
+    if not isinstance(entry, dict):
+        raise GitHubReportError("ENTRY metadata is invalid.")
+
+    safe_entry_fields = (
+        "timestamp", "direction", "setup", "entry", "stop_loss",
+        "tp1", "tp2", "score",
+    )
+    safe_entry = {
+        key: entry.get(key)
+        for key in safe_entry_fields
+        if key in entry
+    }
+    direction = str(safe_entry.get("direction") or "").upper()
+    if direction not in ("LONG", "SHORT"):
+        raise GitHubReportError("ENTRY direction is invalid.")
+    safe_entry["direction"] = direction
+
+    now = datetime.now(timezone.utc)
+    setup_slug = re.sub(
+        r"[^A-Z0-9_-]+", "_", str(safe_entry.get("setup") or "SETUP").upper()
+    ).strip("_")[:24] or "SETUP"
+    try:
+        entry_price = float(safe_entry.get("entry"))
+        price_slug = ("%.2f" % entry_price).replace(".", "_")
+    except (TypeError, ValueError, OverflowError):
+        price_slug = "PRICE"
+    filename = "BTCUSDT_%s_%s_%s_%s.json" % (
+        now.strftime("%Y%m%dT%H%M%S_%fZ"),
+        direction, setup_slug, price_slug,
+    )
+    path = ENTRY_SNAPSHOT_DIRECTORY + "/" + filename
+
+    safe_snapshot = _sanitize_entry_snapshot_value(
+        snapshot, tuple(secrets) + (token,)
+    )
+    payload = {
+        "snapshot_schema": "btc-liquidity-hunter-entry-snapshot-v1",
+        "uploaded_at_utc": now.isoformat(timespec="milliseconds"),
+        "application": "BTC Liquidity Hunter 1.0",
+        "entry": _sanitize_entry_snapshot_value(safe_entry, tuple(secrets) + (token,)),
+        "snapshot": safe_snapshot,
+    }
+    snapshot_bytes = json.dumps(
+        payload, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False,
+    ).encode("utf-8")
+    if len(snapshot_bytes) > 900_000:
+        raise GitHubReportError("ENTRY snapshot is too large for a single GitHub Contents API upload.")
+
+    endpoint = "%s/repos/%s/contents/%s" % (
+        GITHUB_API, REPOSITORY, quote(path, safe="/"),
+    )
+    body = {
+        "message": "Upload BTC Liquidity Hunter ENTRY snapshot " + now.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "content": base64.b64encode(snapshot_bytes).decode("ascii"),
+        "branch": BRANCH,
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "BTC-Liquidity-Hunter-1.0",
+            "Content-Type": "application/json",
+        },
+        method="PUT",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            result_payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            detail = "GitHub rejected the request."
+        if exc.code == 401:
+            message = "GitHub token is invalid or expired. Enter a new fine-grained token."
+        elif exc.code == 403:
+            message = "GitHub denied the snapshot upload. Check Contents: Read and write permission and repository access. " + detail
+        elif exc.code == 404:
+            message = "Repository or snapshot path was not found. Check repository access."
+        else:
+            message = "ENTRY snapshot upload failed (HTTP %s): %s" % (exc.code, detail)
+        raise GitHubReportError(message, status_code=exc.code) from exc
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        raise GitHubReportError("ENTRY snapshot upload connection failed: %s" % exc) from exc
+
+    content_url = (
+        (result_payload.get("content") or {}).get("html_url")
+        or "https://github.com/%s/blob/%s/%s" % (REPOSITORY, BRANCH, path)
+    )
+    commit = result_payload.get("commit") or {}
+    return {
+        "path": path,
+        "url": content_url,
+        "commit_sha": commit.get("sha"),
+        "commit_url": commit.get("html_url"),
+        "size_bytes": len(snapshot_bytes),
+    }
