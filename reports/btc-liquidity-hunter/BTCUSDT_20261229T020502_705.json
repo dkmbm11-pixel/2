@@ -1,0 +1,532 @@
+{
+  "analysis": {
+    "bias": "LONG",
+    "decision": "WAIT",
+    "entry_data_ok": true,
+    "long": {
+      "components": {
+        "1D/4H structure": 18,
+        "1M micro-break": 0,
+        "Derivatives trend 15M/1H": 3,
+        "Open Interest": 4,
+        "Order Book context": 5,
+        "Positioning context": 2,
+        "Setup": 0,
+        "Spot/Futures flow": 4,
+        "Taker Buy/Sell ratio": 0,
+        "Volume": 2
+      },
+      "flow": {
+        "aligned_count": 1,
+        "confirmed": true,
+        "fallback_used": false,
+        "futures_delta": -4892723.9239,
+        "futures_delta_1m": -677000.1531,
+        "futures_source": "realtime Futures aggTrade (full 1M/5M windows)",
+        "opposed_count": 1,
+        "realtime_ready": true,
+        "realtime_trade_count_futures_1m": 988,
+        "realtime_trade_count_spot_1m": 1447,
+        "source": "realtime Spot trade + Futures aggTrade (full 1M/5M windows)",
+        "spot_delta": 110362.12452570001,
+        "spot_delta_1m": 132030.909418,
+        "spot_source": "realtime Spot trade (full 1M/5M windows)"
+      },
+      "live_market_quality": {
+        "issues": [],
+        "ok": true
+      },
+      "ready": false,
+      "reasons": [
+        "Cấu trúc 1D/4H cùng hướng",
+        "Chưa có sweep, absorption hoặc breakout đủ rõ",
+        "Chưa có xác nhận phá cấu trúc 1M",
+        "Dòng tiền chỉ xác nhận một phần",
+        "Global Long/Short xu hướng 15M/1H đồng thuận",
+        "Top Trader Position Ratio xu hướng 15M/1H đồng thuận",
+        "Top Trader Account Ratio xu hướng 15M/1H đồng thuận",
+        "Funding qua các kỳ công bố đang dịch chuyển bất lợi cho hướng giao dịch",
+        "Taker Buy/Sell Ratio 5M đang chống hướng",
+        "Dynamic Spot/Futures Depth nghiêng cùng hướng",
+        "Dòng tiền chưa đủ xác nhận; khóa ENTRY",
+        "Không có mô hình setup đủ điều kiện",
+        "Điểm 38 thấp hơn ngưỡng 76"
+      ],
+      "score": 38,
+      "setup": "NONE"
+    },
+    "price": 48871.5,
+    "short": {
+      "components": {
+        "1D/4H structure": 5,
+        "1M micro-break": 0,
+        "Derivatives trend 15M/1H": 2,
+        "Open Interest": 4,
+        "Order Book context": 2,
+        "Positioning context": 6,
+        "Setup": 0,
+        "Spot/Futures flow": 8,
+        "Taker Buy/Sell ratio": 4,
+        "Volume": 2
+      },
+      "flow": {
+        "aligned_count": 1,
+        "confirmed": true,
+        "fallback_used": false,
+        "futures_delta": -4892723.9239,
+        "futures_delta_1m": -677000.1531,
+        "futures_source": "realtime Futures aggTrade (full 1M/5M windows)",
+        "opposed_count": 1,
+        "realtime_ready": true,
+        "realtime_trade_count_futures_1m": 988,
+        "realtime_trade_count_spot_1m": 1447,
+        "source": "realtime Spot trade + Futures aggTrade (full 1M/5M windows)",
+        "spot_delta": 110362.12452570001,
+        "spot_delta_1m": 132030.909418,
+        "spot_source": "realtime Spot trade (full 1M/5M windows)"
+      },
+      "live_market_quality": {
+        "issues": [],
+        "ok": true
+      },
+      "ready": false,
+      "reasons": [
+        "Tín hiệu ngược bias lớn, giảm điểm",
+        "Chưa có sweep, absorption hoặc breakout đủ rõ",
+        "Chưa có xác nhận phá cấu trúc 1M",
+        "Dòng tiền chỉ xác nhận một phần",
+        "Taker Ratio xu hướng 15M/1H đồng thuận",
+        "Taker Buy/Sell Ratio 5M xác nhận hướng",
+        "Global Long/Short nghiêng ngược hướng giao dịch",
+        "Top Trader positioning nghiêng ngược hướng giao dịch",
+        "Không có mô hình setup đủ điều kiện",
+        "Điểm 33 thấp hơn ngưỡng 76"
+      ],
+      "score": 33,
+      "setup": "NONE"
+    },
+    "signal": {
+      "direction": "LONG",
+      "entry": 48873.5,
+      "reasons": [
+        "Cấu trúc 1D/4H cùng hướng",
+        "Chưa có sweep, absorption hoặc breakout đủ rõ",
+        "Chưa có xác nhận phá cấu trúc 1M",
+        "Dòng tiền chỉ xác nhận một phần",
+        "Global Long/Short xu hướng 15M/1H đồng thuận",
+        "Top Trader Position Ratio xu hướng 15M/1H đồng thuận",
+        "Top Trader Account Ratio xu hướng 15M/1H đồng thuận",
+        "Funding qua các kỳ công bố đang dịch chuyển bất lợi cho hướng giao dịch",
+        "Taker Buy/Sell Ratio 5M đang chống hướng",
+        "Dynamic Spot/Futures Depth nghiêng cùng hướng",
+        "Dòng tiền chưa đủ xác nhận; khóa ENTRY",
+        "Không có mô hình setup đủ điều kiện",
+        "Điểm 38 thấp hơn ngưỡng 76"
+      ],
+      "rr": 1.5,
+      "score": 38,
+      "setup": "NONE",
+      "stop_loss": 48785.084285714285,
+      "tp1": 49006.12357142857,
+      "tp2": 49094.53928571429
+    }
+  },
+  "application": {
+    "name": "BTC Liquidity Hunter",
+    "symbol": "BTCUSDT",
+    "version": "1.0.0"
+  },
+  "generated_at_utc": "2026-12-29T02:05:02.701608+00:00",
+  "market_data": {
+    "api_errors": {},
+    "as_of_ms": 1798509899978,
+    "candles": {
+      "futures": {
+        "15m": {
+          "first_open_time_ms": 1798276500000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798508700000,
+          "samples": 259
+        },
+        "1h": {
+          "first_open_time_ms": 1797577200000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798506000000,
+          "samples": 259
+        },
+        "1m": {
+          "first_open_time_ms": 1798494300000,
+          "last_close_time_ms": 1798509839999,
+          "last_open_time_ms": 1798509780000,
+          "samples": 259
+        },
+        "4h": {
+          "first_open_time_ms": 1794772800000,
+          "last_close_time_ms": 1798502399999,
+          "last_open_time_ms": 1798488000000,
+          "samples": 259
+        },
+        "5m": {
+          "first_open_time_ms": 1798431900000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798509300000,
+          "samples": 259
+        }
+      },
+      "spot": {
+        "15m": {
+          "first_open_time_ms": 1798276500000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798508700000,
+          "samples": 259
+        },
+        "1d": {
+          "first_open_time_ms": 1776124800000,
+          "last_close_time_ms": 1798502399999,
+          "last_open_time_ms": 1798416000000,
+          "samples": 259
+        },
+        "1h": {
+          "first_open_time_ms": 1797577200000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798506000000,
+          "samples": 259
+        },
+        "1m": {
+          "first_open_time_ms": 1798494360000,
+          "last_close_time_ms": 1798509839999,
+          "last_open_time_ms": 1798509780000,
+          "samples": 258
+        },
+        "4h": {
+          "first_open_time_ms": 1794772800000,
+          "last_close_time_ms": 1798502399999,
+          "last_open_time_ms": 1798488000000,
+          "samples": 259
+        },
+        "5m": {
+          "first_open_time_ms": 1798432200000,
+          "last_close_time_ms": 1798509599999,
+          "last_open_time_ms": 1798509300000,
+          "samples": 258
+        }
+      }
+    },
+    "core_data_ok": true,
+    "data_quality": {
+      "checked_at_ms": 1798509899978,
+      "endpoint_latency_ms": {
+        "depth_futures": 375,
+        "depth_spot": 265,
+        "funding_history": 329,
+        "futures_15m": 339,
+        "futures_1h": 274,
+        "futures_1m": 330,
+        "futures_4h": 262,
+        "futures_5m": 328,
+        "global_long_short": 294,
+        "open_interest": 318,
+        "open_interest_hist": 317,
+        "premium_index": 325,
+        "spot_15m": 552,
+        "spot_1d": 724,
+        "spot_1h": 696,
+        "spot_1m": 666,
+        "spot_4h": 556,
+        "spot_5m": 557,
+        "taker_ratio": 330,
+        "ticker_24h": 234,
+        "top_trader_account": 301,
+        "top_trader_position": 279
+      },
+      "endpoint_received_ms": {
+        "depth_futures": 1798509899682,
+        "depth_spot": 1798509899566,
+        "funding_history": 1798509899862,
+        "futures_15m": 1798509899612,
+        "futures_1h": 1798509899546,
+        "futures_1m": 1798509899617,
+        "futures_4h": 1798509899533,
+        "futures_5m": 1798509899602,
+        "global_long_short": 1798509899860,
+        "open_interest": 1798509899627,
+        "open_interest_hist": 1798509899627,
+        "premium_index": 1798509899852,
+        "spot_15m": 1798509899819,
+        "spot_1d": 1798509899838,
+        "spot_1h": 1798509899956,
+        "spot_1m": 1798509899936,
+        "spot_4h": 1798509899783,
+        "spot_5m": 1798509899826,
+        "taker_ratio": 1798509899876,
+        "ticker_24h": 1798509899527,
+        "top_trader_account": 1798509899903,
+        "top_trader_position": 1798509899891
+      },
+      "errors": {},
+      "missing": [],
+      "ok": true
+    },
+    "flow": {
+      "futures": {
+        "delta_15m_quote": -8501468.98599999,
+        "delta_1m_quote": 409522.29689999996,
+        "delta_5m_quote": -8777997.2218,
+        "entry_valid": false,
+        "sample_count_15m": 15,
+        "sample_count_5m": 5,
+        "source": "closed_1m_kline_taker_buy_quote",
+        "source_type": "REST closed 1m Kline"
+      },
+      "spot": {
+        "delta_15m_quote": -495524.2497564,
+        "delta_1m_quote": 133554.77827919996,
+        "delta_5m_quote": -314912.51598590007,
+        "entry_valid": false,
+        "sample_count_15m": 15,
+        "sample_count_5m": 5,
+        "source": "closed_1m_kline_taker_buy_quote",
+        "source_type": "REST closed 1m Kline"
+      }
+    },
+    "funding": {
+      "change_3_observations": 2.998e-05,
+      "change_since_previous": 1.828e-05,
+      "history_count": 6,
+      "index_price": 48892.1295,
+      "mark_price": 48873.4,
+      "next_funding_time": 1798531200000,
+      "rate": 1.574e-05
+    },
+    "global_long_short": {
+      "change_15m_pct": 0.17183185026081738,
+      "change_1h_pct": 0.4245108896271832,
+      "last_timestamp_ms": 1798509600000.0,
+      "longAccount": "0.6201",
+      "longShortRatio": "1.6323",
+      "sample_count": 13,
+      "shortAccount": "0.3799",
+      "timestamp": 1798509600000
+    },
+    "missing_required": [],
+    "open_interest": {
+      "change_15m_pct": -0.021780239204616247,
+      "change_1h_pct": 0.05467377174626087,
+      "change_5m_pct": -0.07038642300065678,
+      "current": 118192.652,
+      "history_samples": 13
+    },
+    "optional_missing": [],
+    "rest_depth": {
+      "futures": {
+        "ask_qty_0_5pct": 830.172,
+        "best_ask": 48871.5,
+        "best_bid": 48871.4,
+        "bid_qty_0_5pct": 1071.027,
+        "imbalance": 0.12668584403841998,
+        "levels_covered_0_5pct": true,
+        "mid": 48871.45,
+        "source": "sequence-synced websocket depth",
+        "spread_pct": 0.00020461844287113397
+      },
+      "spot": {
+        "ask_qty_0_5pct": 199.8635,
+        "best_ask": 48892.71,
+        "best_bid": 48892.7,
+        "bid_qty_0_5pct": 186.21033,
+        "imbalance": -0.035364142656341115,
+        "levels_covered_0_5pct": true,
+        "mid": 48892.705,
+        "source": "sequence-synced websocket depth",
+        "spread_pct": 2.0452948966593826e-05
+      }
+    },
+    "rest_flow": {
+      "futures": {
+        "delta_15m_quote": -8501468.98599999,
+        "delta_1m_quote": 409522.29689999996,
+        "delta_5m_quote": -8777997.2218,
+        "entry_valid": false,
+        "sample_count_15m": 15,
+        "sample_count_5m": 5,
+        "source": "closed_1m_kline_taker_buy_quote",
+        "source_type": "REST closed 1m Kline"
+      },
+      "spot": {
+        "delta_15m_quote": -495524.2497564,
+        "delta_1m_quote": 133554.77827919996,
+        "delta_5m_quote": -314912.51598590007,
+        "entry_valid": false,
+        "sample_count_15m": 15,
+        "sample_count_5m": 5,
+        "source": "closed_1m_kline_taker_buy_quote",
+        "source_type": "REST closed 1m Kline"
+      }
+    },
+    "taker_ratio": {
+      "buySellRatio": "0.9459",
+      "change_15m_pct": -2.303243131584387,
+      "change_1h_pct": -0.22151898734177333,
+      "last_timestamp_ms": 1798509300000.0,
+      "sample_count": 13,
+      "timestamp": 1798509300000
+    },
+    "top_trader_account": {
+      "change_15m_pct": 0.12920622436940477,
+      "change_1h_pct": -0.6521375620088143,
+      "last_timestamp_ms": 1798509600000.0,
+      "longAccount": "0.6406",
+      "longShortRatio": "1.7824",
+      "sample_count": 13,
+      "shortAccount": "0.3594",
+      "timestamp": 1798509600000
+    },
+    "top_trader_position": {
+      "change_15m_pct": -0.15119128304050822,
+      "change_1h_pct": 1.1513679095806584,
+      "last_timestamp_ms": 1798509600000.0,
+      "longAccount": "0.6570",
+      "longShortRatio": "1.9152",
+      "sample_count": 13,
+      "shortAccount": "0.3430",
+      "timestamp": 1798509600000
+    }
+  },
+  "realtime": {
+    "as_of_ms": 1798509902204,
+    "markets": {
+      "futures": {
+        "ask_qty": 2.887,
+        "best_ask": 48871.5,
+        "best_bid": 48871.4,
+        "bid_qty": 6.434,
+        "book_age_ms": 4,
+        "book_connected": true,
+        "book_error": null,
+        "book_event_time_ms": 1798509905324,
+        "book_fresh": true,
+        "book_received_at_ms": 1798509902199,
+        "connected": true,
+        "delta_15m_partial_quote": -6549958.4088,
+        "delta_15m_quote": null,
+        "delta_15m_source": "warming up / insufficient window",
+        "delta_1m_partial_quote": -677000.1531,
+        "delta_1m_quote": -677000.1531,
+        "delta_1m_source": "realtime Futures aggTrade",
+        "delta_5m_partial_quote": -4892723.9239,
+        "delta_5m_quote": -4892723.9239,
+        "delta_5m_source": "realtime Futures aggTrade",
+        "depth_age_ms": 72,
+        "depth_connected": true,
+        "depth_coverage": true,
+        "depth_error": null,
+        "depth_event_time_ms": 1798509905256,
+        "depth_fresh": true,
+        "depth_ready": true,
+        "depth_received_at_ms": 1798509902132,
+        "depth_synced": true,
+        "depth_update_id": 12570499571302,
+        "live_depth": {
+          "ask_qty_0_5pct": 830.172,
+          "best_ask": 48871.5,
+          "best_bid": 48871.4,
+          "bid_qty_0_5pct": 1071.027,
+          "imbalance": 0.12668584403841998,
+          "levels_covered_0_5pct": true,
+          "mid": 48871.45,
+          "source": "sequence-synced websocket depth",
+          "spread_pct": 0.00020461844287113397
+        },
+        "price": 48871.5,
+        "trade_age_ms": 1,
+        "trade_buffer_samples": 10086,
+        "trade_buffer_span_ms": 506864,
+        "trade_connected": true,
+        "trade_count_15m": 10086,
+        "trade_count_1m": 988,
+        "trade_count_5m": 6814,
+        "trade_delta_source": "realtime Futures aggTrade",
+        "trade_error": null,
+        "trade_event_time_ms": 1798509905178,
+        "trade_fresh": true,
+        "trade_received_at_ms": 1798509902202,
+        "trade_window_coverage_ms_15m": 506864,
+        "trade_window_coverage_ms_1m": 60000,
+        "trade_window_coverage_ms_5m": 300000,
+        "trade_window_duration_ready_15m": false,
+        "trade_window_duration_ready_1m": true,
+        "trade_window_duration_ready_5m": true,
+        "trade_window_ready_15m": false,
+        "trade_window_ready_1m": true,
+        "trade_window_ready_5m": true
+      },
+      "spot": {
+        "ask_qty": 1.08567,
+        "best_ask": 48892.71,
+        "best_bid": 48892.7,
+        "bid_qty": 3.47503,
+        "book_age_ms": 33,
+        "book_connected": true,
+        "book_error": null,
+        "book_event_time_ms": 1798509902170,
+        "book_fresh": true,
+        "book_received_at_ms": 1798509902170,
+        "connected": true,
+        "delta_15m_partial_quote": -395429.46604689996,
+        "delta_15m_quote": null,
+        "delta_15m_source": "warming up / insufficient window",
+        "delta_1m_partial_quote": 132030.909418,
+        "delta_1m_quote": 132030.909418,
+        "delta_1m_source": "realtime Spot trade",
+        "delta_5m_partial_quote": 110362.12452570001,
+        "delta_5m_quote": 110362.12452570001,
+        "delta_5m_source": "realtime Spot trade",
+        "depth_age_ms": 15,
+        "depth_connected": true,
+        "depth_coverage": true,
+        "depth_error": null,
+        "depth_event_time_ms": 1798509905314,
+        "depth_fresh": true,
+        "depth_ready": true,
+        "depth_received_at_ms": 1798509902189,
+        "depth_synced": true,
+        "depth_update_id": 106201002715,
+        "live_depth": {
+          "ask_qty_0_5pct": 199.8635,
+          "best_ask": 48892.71,
+          "best_bid": 48892.7,
+          "bid_qty_0_5pct": 186.21033,
+          "imbalance": -0.035364142656341115,
+          "levels_covered_0_5pct": true,
+          "mid": 48892.705,
+          "source": "sequence-synced websocket depth",
+          "spread_pct": 2.0452948966593826e-05
+        },
+        "price": 48892.7,
+        "trade_age_ms": 616,
+        "trade_buffer_samples": 21712,
+        "trade_buffer_span_ms": 505294,
+        "trade_connected": true,
+        "trade_count_15m": 21712,
+        "trade_count_1m": 1447,
+        "trade_count_5m": 14022,
+        "trade_delta_source": "realtime Spot trade",
+        "trade_error": null,
+        "trade_event_time_ms": 1798509904712,
+        "trade_fresh": true,
+        "trade_received_at_ms": 1798509901588,
+        "trade_window_coverage_ms_15m": 505294,
+        "trade_window_coverage_ms_1m": 60000,
+        "trade_window_coverage_ms_5m": 300000,
+        "trade_window_duration_ready_15m": false,
+        "trade_window_duration_ready_1m": true,
+        "trade_window_duration_ready_5m": true,
+        "trade_window_ready_15m": false,
+        "trade_window_ready_1m": true,
+        "trade_window_ready_5m": true
+      }
+    },
+    "source": "Binance public WebSocket"
+  },
+  "report_schema": "btc-liquidity-hunter-diagnostic-v1"
+}
