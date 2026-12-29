@@ -1483,7 +1483,8 @@ class UpdaterTests(unittest.TestCase):
             'text="↑ Upload snapshot"',
             "def _upload_entry_snapshot(self)",
             "def _upload_entry_snapshot_worker(self, snapshot_data, entry_metadata, token, secrets)",
-            "upload_entry_snapshot(snapshot_data, entry_metadata, token, secrets=secrets)",
+            "result = upload_entry_snapshot(",
+            "snapshot_data, entry_metadata, token, secrets=secrets",
             'columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score", "context")',
         ):
             self.assertIn(marker, app)
