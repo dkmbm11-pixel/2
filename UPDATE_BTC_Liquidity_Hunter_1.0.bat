@@ -53,7 +53,7 @@ if not exist "%~dp0UPDATE_BTC_Liquidity_Hunter_1.0.ps1" (
   goto :update_failed
 )
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0UPDATE_BTC_Liquidity_Hunter_1.0.ps1" -InstallRoot "%~dp0"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0UPDATE_BTC_Liquidity_Hunter_1.0.ps1"
 set "UPDATE_EXIT=%ERRORLEVEL%"
 if not "%UPDATE_EXIT%"=="0" goto :update_failed
 
