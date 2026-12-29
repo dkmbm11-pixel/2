@@ -89,7 +89,6 @@ def decode_stream_message(market, raw):
 class BinanceRealtimeStream:
     """Reconnecting public streams with sequence-checked, RAM-only local order books."""
     FRESH_MAX_AGE_MS = 10_000
-    FUTURE_CLOCK_TOLERANCE_MS = 2_000
     MIN_TRADES_1M = 3
     MAX_BOOK_LEVELS = 2500
 
@@ -103,6 +102,11 @@ class BinanceRealtimeStream:
             market: {
                 "connected_trade": False, "connected_book": False, "connected_depth": False,
                 "last_trade_ms": None, "last_book_ms": None, "last_depth_ms": None,
+                "last_trade_received_ms": None, "last_book_received_ms": None,
+                "last_depth_received_ms": None,
+                "last_trade_received_monotonic_ms": None,
+                "last_book_received_monotonic_ms": None,
+                "last_depth_received_monotonic_ms": None,
                 "price": None, "best_bid": None, "best_ask": None,
                 "bid_qty": None, "ask_qty": None,
                 "trades": deque(maxlen=20000),
@@ -380,7 +384,14 @@ class BinanceRealtimeStream:
                         state["depth_levels"] = local
                         state["depth_update_id"] = local_id
                         state["depth_synced"] = True
-                        state["last_depth_ms"] = events[-1]["event_time_ms"]
+                        latest_depth_event = events[-1]
+                        state["last_depth_ms"] = latest_depth_event["event_time_ms"]
+                        state["last_depth_received_ms"] = latest_depth_event.get(
+                            "received_at_ms", int(time.time() * 1000)
+                        )
+                        state["last_depth_received_monotonic_ms"] = latest_depth_event.get(
+                            "received_monotonic_ms", int(time.monotonic() * 1000)
+                        )
                         state["depth_buffer"].clear()
                         state["depth_error"] = None
                         return
@@ -396,15 +407,26 @@ class BinanceRealtimeStream:
         item = decode_stream_message(market, raw)
         if not item:
             return
+        received_at_ms = int(time.time() * 1000)
+        received_monotonic_ms = int(time.monotonic() * 1000)
+        item["received_at_ms"] = received_at_ms
+        item["received_monotonic_ms"] = received_monotonic_ms
         restart_depth_sync = False
         with self._lock:
             state = self._state[market]
             if item["kind"] == "trade":
                 state["last_trade_ms"] = item["event_time_ms"]
+                state["last_trade_received_ms"] = received_at_ms
+                state["last_trade_received_monotonic_ms"] = received_monotonic_ms
                 state["price"] = item["price"]
-                state["trades"].append((item["event_time_ms"], item["delta_quote"]))
+                state["trades"].append((
+                    item["event_time_ms"], received_at_ms,
+                    received_monotonic_ms, item["delta_quote"],
+                ))
             elif item["kind"] == "book":
                 state["last_book_ms"] = item["event_time_ms"]
+                state["last_book_received_ms"] = received_at_ms
+                state["last_book_received_monotonic_ms"] = received_monotonic_ms
                 state["best_bid"], state["best_ask"] = item["best_bid"], item["best_ask"]
                 state["bid_qty"], state["ask_qty"] = item["bid_qty"], item["ask_qty"]
             else:
@@ -435,15 +457,18 @@ class BinanceRealtimeStream:
                         self._apply_levels(state["depth_levels"], item)
                         state["depth_update_id"] = final_id
                         state["last_depth_ms"] = item["event_time_ms"]
+                        state["last_depth_received_ms"] = received_at_ms
+                        state["last_depth_received_monotonic_ms"] = received_monotonic_ms
         if restart_depth_sync:
             self._start_depth_sync(market, preserve_buffer=True)
 
     @classmethod
-    def _is_fresh(cls, timestamp_ms, now_ms):
-        if timestamp_ms is None:
+    def _is_fresh(cls, received_monotonic_ms, now_monotonic_ms):
+        """Freshness is measured from local receipt time, never exchange event time."""
+        if received_monotonic_ms is None:
             return False
-        age_ms = now_ms - timestamp_ms
-        return -cls.FUTURE_CLOCK_TOLERANCE_MS <= age_ms <= cls.FRESH_MAX_AGE_MS
+        age_ms = now_monotonic_ms - received_monotonic_ms
+        return 0 <= age_ms <= cls.FRESH_MAX_AGE_MS
 
     @staticmethod
     def _depth_summary(levels):
@@ -469,18 +494,34 @@ class BinanceRealtimeStream:
             "source": "sequence-synced websocket depth",
         }
 
-    def snapshot(self, now_ms=None):
-        now_ms = int(now_ms or time.time() * 1000)
+    def snapshot(self, now_ms=None, now_monotonic_ms=None):
+        now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        now_monotonic_ms = (
+            int(time.monotonic() * 1000)
+            if now_monotonic_ms is None else int(now_monotonic_ms)
+        )
         result = {"source": "Binance public WebSocket", "as_of_ms": now_ms, "markets": {}}
         with self._lock:
             for market, state in self._state.items():
                 trades = list(state["trades"])
-                d1 = [delta for stamp, delta in trades if now_ms - 60_000 <= stamp <= now_ms + self.FUTURE_CLOCK_TOLERANCE_MS]
-                d5 = [delta for stamp, delta in trades if now_ms - 300_000 <= stamp <= now_ms + self.FUTURE_CLOCK_TOLERANCE_MS]
-                trade_fresh = self._is_fresh(state["last_trade_ms"], now_ms)
-                book_fresh = self._is_fresh(state["last_book_ms"], now_ms)
-                depth_fresh = self._is_fresh(state["last_depth_ms"], now_ms)
+                d1 = [delta for _event_ms, _received_ms, received_mono_ms, delta in trades
+                      if now_monotonic_ms - 60_000 <= received_mono_ms <= now_monotonic_ms]
+                d5 = [delta for _event_ms, _received_ms, received_mono_ms, delta in trades
+                      if now_monotonic_ms - 300_000 <= received_mono_ms <= now_monotonic_ms]
+                trade_received_mono = state["last_trade_received_monotonic_ms"]
+                book_received_mono = state["last_book_received_monotonic_ms"]
+                depth_received_mono = state["last_depth_received_monotonic_ms"]
+                trade_age_ms = (now_monotonic_ms - trade_received_mono
+                                if trade_received_mono is not None else None)
+                book_age_ms = (now_monotonic_ms - book_received_mono
+                               if book_received_mono is not None else None)
+                depth_age_ms = (now_monotonic_ms - depth_received_mono
+                                if depth_received_mono is not None else None)
+                trade_fresh = self._is_fresh(trade_received_mono, now_monotonic_ms)
+                book_fresh = self._is_fresh(book_received_mono, now_monotonic_ms)
+                depth_fresh = self._is_fresh(depth_received_mono, now_monotonic_ms)
                 depth = self._depth_summary(state["depth_levels"]) if state["depth_synced"] else None
+                depth_coverage = bool(depth and depth.get("levels_covered_0_5pct"))
                 result["markets"][market] = {
                     "connected": bool(state["connected_trade"] and state["connected_book"] and state["connected_depth"]),
                     "trade_connected": bool(state["connected_trade"]),
@@ -488,14 +529,20 @@ class BinanceRealtimeStream:
                     "depth_connected": bool(state["connected_depth"]),
                     "trade_fresh": trade_fresh, "book_fresh": book_fresh,
                     "depth_fresh": depth_fresh,
-                    "trade_age_ms": now_ms - state["last_trade_ms"] if state["last_trade_ms"] is not None else None,
-                    "book_age_ms": now_ms - state["last_book_ms"] if state["last_book_ms"] is not None else None,
-                    "depth_age_ms": now_ms - state["last_depth_ms"] if state["last_depth_ms"] is not None else None,
+                    "trade_age_ms": trade_age_ms,
+                    "book_age_ms": book_age_ms,
+                    "depth_age_ms": depth_age_ms,
+                    "trade_event_time_ms": state["last_trade_ms"],
+                    "book_event_time_ms": state["last_book_ms"],
+                    "depth_event_time_ms": state["last_depth_ms"],
+                    "trade_received_at_ms": state["last_trade_received_ms"],
+                    "book_received_at_ms": state["last_book_received_ms"],
+                    "depth_received_at_ms": state["last_depth_received_ms"],
                     "depth_synced": bool(state["depth_synced"]),
                     "depth_update_id": state["depth_update_id"],
-                    "depth_coverage": bool(depth and depth.get("levels_covered_0_5pct")),
-                    "depth_ready": bool(state["connected_depth"] and depth_fresh and state["depth_synced"]
-                                        and depth),
+                    "depth_coverage": depth_coverage,
+                    "depth_ready": bool(state["connected_depth"] and depth_fresh
+                                        and state["depth_synced"] and depth_coverage),
                     "price": state["price"],
                     "best_bid": state["best_bid"], "best_ask": state["best_ask"],
                     "bid_qty": state["bid_qty"], "ask_qty": state["ask_qty"],
