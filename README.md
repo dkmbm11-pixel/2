@@ -40,6 +40,8 @@ TP1 and TP2 are model targets at 1.5R and 2.5R from the proposed structural stop
 2. Run `START_BTC_Liquidity_Hunter_1.0.bat`.
 3. To update later, close the application and run `UPDATE_BTC_Liquidity_Hunter_1.0.bat`.
 
+The updater downloads one consistent GitHub ZIP snapshot and reads `update_manifest.json`; it does not validate dozens of hard-coded source text markers. It stages every required file, checks Python syntax, runs offline self-tests when the local dependencies are available, backs up the previous files to `update_backups`, and rolls back replacements if an install step fails. The local `entry_history.csv`, DPAPI credentials in `%LOCALAPPDATA%\BTC_Liquidity_Hunter`, and uploaded reports are not part of the update payload.
+
 Requires Python 3.11–3.14 64-bit with Tcl/Tk enabled. The launcher installs `websocket-client` from `requirements.txt` for the public Binance WebSocket streams. No browser is required.
 
 ## Optional Top Trader API key
