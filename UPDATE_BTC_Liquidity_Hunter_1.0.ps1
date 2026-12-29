@@ -142,32 +142,146 @@ try {
         }
     }
 
-    # Locate the same supported Python range used by the desktop launcher.
+    # Discover Python the same way as the BAT launcher, then check common install locations.
     $pythonCommand = $null
     $pythonPrefix = @()
-    $pyLauncher = Get-Command 'py.exe' -ErrorAction SilentlyContinue
-    if ($pyLauncher) {
+    $pythonDiagnostics = New-Object System.Collections.Generic.List[string]
+    $launcherCandidates = @()
+    $executableCandidates = @()
+
+    foreach ($commandName in @('py', 'py.exe')) {
+        try {
+            $commands = @(Get-Command $commandName -All -ErrorAction SilentlyContinue)
+            foreach ($command in $commands) {
+                if ($command.CommandType -eq 'Application' -and $command.Source) {
+                    if ($launcherCandidates -notcontains $command.Source) {
+                        $launcherCandidates += $command.Source
+                    }
+                }
+            }
+        } catch {}
+        try {
+            $whereResults = @(where.exe $commandName 2>$null)
+            foreach ($candidate in $whereResults) {
+                if ($candidate -and (Test-Path -LiteralPath $candidate) -and
+                    $launcherCandidates -notcontains $candidate) {
+                    $launcherCandidates += $candidate
+                }
+            }
+        } catch {}
+    }
+
+    foreach ($launcher in $launcherCandidates) {
         foreach ($version in @('3.14', '3.13', '3.12', '3.11')) {
             $versionArg = '-' + $version
-            & $pyLauncher.Source $versionArg -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
-            if ($LASTEXITCODE -eq 0) {
-                $pythonCommand = $pyLauncher.Source
-                $pythonPrefix = @($versionArg)
-                break
+            try {
+                & $launcher $versionArg -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    $pythonCommand = $launcher
+                    $pythonPrefix = @($versionArg)
+                    break
+                }
+            } catch {}
+        }
+        if ($pythonCommand) { break }
+    }
+
+    foreach ($commandName in @('python', 'python.exe', 'python3', 'python3.exe')) {
+        try {
+            $commands = @(Get-Command $commandName -All -ErrorAction SilentlyContinue)
+            foreach ($command in $commands) {
+                if ($command.CommandType -eq 'Application' -and $command.Source -and
+                    $executableCandidates -notcontains $command.Source) {
+                    $executableCandidates += $command.Source
+                }
+            }
+        } catch {}
+        try {
+            $whereResults = @(where.exe $commandName 2>$null)
+            foreach ($candidate in $whereResults) {
+                if ($candidate -and (Test-Path -LiteralPath $candidate) -and
+                    $executableCandidates -notcontains $candidate) {
+                    $executableCandidates += $candidate
+                }
+            }
+        } catch {}
+    }
+
+    # Include per-user and machine-wide Python registry registrations.
+    foreach ($registryRoot in @(
+        'HKCU:\Software\Python\PythonCore',
+        'HKLM:\Software\Python\PythonCore',
+        'HKLM:\Software\WOW6432Node\Python\PythonCore'
+    )) {
+        try {
+            if (Test-Path -LiteralPath $registryRoot) {
+                foreach ($versionKey in @(Get-ChildItem -LiteralPath $registryRoot -ErrorAction SilentlyContinue)) {
+                    $installKey = Join-Path $versionKey.PSPath 'InstallPath'
+                    if (Test-Path -LiteralPath $installKey) {
+                        $installItem = Get-Item -LiteralPath $installKey -ErrorAction SilentlyContinue
+                        if ($installItem) {
+                            $registeredExe = [string]$installItem.GetValue('ExecutablePath')
+                            if (-not $registeredExe) {
+                                $registeredDir = [string]$installItem.GetValue('')
+                                if ($registeredDir) {
+                                    $registeredExe = Join-Path $registeredDir 'python.exe'
+                                }
+                            }
+                            if ($registeredExe -and (Test-Path -LiteralPath $registeredExe) -and
+                                $executableCandidates -notcontains $registeredExe) {
+                                $executableCandidates += $registeredExe
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    # Include standard python.org install directories even when PATH was not updated.
+    foreach ($baseDirectory in @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python'),
+        $env:ProgramFiles,
+        $env:ProgramW6432
+    )) {
+        if ($baseDirectory -and (Test-Path -LiteralPath $baseDirectory)) {
+            foreach ($version in @('311', '312', '313', '314')) {
+                foreach ($folderName in @('Python' + $version, 'Python' + $version + '-64')) {
+                    $candidate = Join-Path (Join-Path $baseDirectory $folderName) 'python.exe'
+                    if ((Test-Path -LiteralPath $candidate) -and
+                        $executableCandidates -notcontains $candidate) {
+                        $executableCandidates += $candidate
+                    }
+                }
             }
         }
     }
+
     if (-not $pythonCommand) {
-        $pythonExe = Get-Command 'python.exe' -ErrorAction SilentlyContinue
-        if ($pythonExe) {
-            & $pythonExe.Source -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
-            if ($LASTEXITCODE -eq 0) {
-                $pythonCommand = $pythonExe.Source
+        foreach ($pythonExe in $executableCandidates) {
+            try {
+                & $pythonExe -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    $pythonCommand = $pythonExe
+                    $pythonPrefix = @()
+                    break
+                } else {
+                    $pythonDiagnostics.Add(($pythonExe + ' is not Python 3.11-3.14 64-bit.'))
+                }
+            } catch {
+                $pythonDiagnostics.Add(($pythonExe + ' could not be started.'))
             }
         }
     }
+
     if (-not $pythonCommand) {
-        throw 'Python 3.11-3.14 64-bit was not found. Install the supported Python version and retry.'
+        $foundCommands = @($launcherCandidates + $executableCandidates | Sort-Object -Unique)
+        if ($foundCommands.Count -gt 0) {
+            $foundText = $foundCommands -join '; '
+        } else {
+            $foundText = 'No py/python executable was found on PATH or in common install locations.'
+        }
+        throw ('No suitable Python runtime found. Required: Python 3.11-3.14, 64-bit. Detected: ' + $foundText + ' Install Python 3.12 or 3.13 (64-bit) with Tcl/Tk, then retry.')
     }
 
     New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
