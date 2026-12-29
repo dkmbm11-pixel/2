@@ -1,129 +1,291 @@
-$scriptMarker='BTC_LIQUIDITY_HUNTER_UPDATER_V1'
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$root=(Get-Location).Path
-Write-Host ('Target install folder: '+$root) -ForegroundColor Cyan
-$repo='dkmbm11-pixel/2'
-$files=@(
-  @{Name='Binance realtime WebSocket stream';File='realtime_stream.py';Markers=@('class BinanceRealtimeStream','SPOT_STREAM_URL','def decode_stream_message')},
-  @{Name='Runtime dependencies';File='requirements.txt';Markers=@('websocket-client>=1.8','<2.0')},
-  @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database','taker_ratio_usable','taker_ratio: latest sample stale (optional; not scored)')},
-  @{Name='Encrypted credential store';File='credential_store.py';Markers=@('def save_api_key','def save_github_token','def load_github_token','CryptProtectData','CryptUnprotectData','github_upload_token.dpapi')},
-  @{Name='GitHub diagnostic report uploader';File='github_report.py';Markers=@('def build_diagnostic_report','def upload_diagnostic_report','reports/btc-liquidity-hunter','GitHub Contents API')},
-  @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76','def _early_live_1m_confirmation','def _build_early_candidate','EARLY CANDIDATE','MIXED WATCH')},
-  @{Name='Desktop application';File='btc_liquidity_hunter_1_0.py';Markers=@('APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"','from credential_store import (','from github_report import (','early_warning_label','early_warning_label','def _upload_report(self)','def _upload_report_worker(self, report, token)','from market_data import BinanceMarketData','from realtime_stream import BinanceRealtimeStream','def _apply_api_key(self)','def _clear_api_key(self)','def _realtime_tick(self)','def _scan_worker(self, source)','class LiquidityHunterApp','SCAN_INTERVAL_MS = 10_000','def entry_history_file_path','def load_entry_history_file','def save_entry_history_file','def clear_entry_history_file','def _restore_entry_history_table','entry_history.csv')},
-  @{Name='Offline self-test';File='self_test.py';Markers=@('class RealtimeStreamTests','test_trade_delta_sign_uses_aggressor_side','class EngineTests','test_incomplete_snapshot_never_emits_entry','test_score_components_only_use_internal_market_inputs','test_output_contains_both_sides_and_engine_version')},
-  @{Name='README';File='README.md';Markers=@('No CoinGlass, browser automation, Chrome/CDP integration','Futures uses separate public routes','/market/stream','/public/stream','No SQLite, database, replay archive')},
-  @{Name='Start launcher';File='START_BTC_Liquidity_Hunter_1.0.bat';Markers=@('btc_liquidity_hunter_1_0.py','import realtime_stream','import credential_store','import github_report','credential store, report uploader and Binance realtime stream OK')},
-  @{Name='Updater launcher';File='UPDATE_BTC_Liquidity_Hunter_1.0.bat';Markers=@('BTC_Liquidity_Hunter_1.0.ps1')},
-  @{Name='Updater script';File='UPDATE_BTC_Liquidity_Hunter_1.0.ps1';Markers=@('BTC_LIQUIDITY_HUNTER_UPDATER_V1','Binance realtime WebSocket stream','realtime_stream.py','wall_events.py')}
+param(
+    [string]$InstallRoot = '',
+    [string]$ArchivePath = ''
 )
-$running=@(Get-CimInstance Win32_Process | Where-Object {
-  $_.Name -in @('python.exe','pythonw.exe','py.exe') -and $_.CommandLine -and
-  $_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-  $_.CommandLine -match 'btc_liquidity_hunter_1_0\.py'
-})
-if($running.Count -gt 0){ throw 'BTC Liquidity Hunter is running. Close it before updating.' }
 
-$headers=@{'Cache-Control'='no-cache';'Pragma'='no-cache';'User-Agent'='BTC-Liquidity-Hunter-Updater'}
-$cacheNonce=[guid]::NewGuid().ToString('N')
-$staged=New-Object System.Collections.Generic.List[object]
-try {
-  foreach($item in $files){
-    $url='https://raw.githubusercontent.com/'+$repo+'/main/'+[Uri]::EscapeDataString($item.File)+'?nocache='+$cacheNonce
-    $temp=Join-Path $root ($item.File+'.download.tmp')
-    $target=Join-Path $root $item.File
-    $backup=Join-Path $root ($item.File+'.pre_update.bak')
-    Write-Host ('Downloading '+$item.Name+'...')
-    try {
-      Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $temp -TimeoutSec 60 -Headers $headers
-    } catch {
-      $metaUrl='https://api.github.com/repos/'+$repo+'/contents/'+[Uri]::EscapeDataString($item.File)+'?ref=main&nocache='+$cacheNonce
-      $meta=Invoke-RestMethod -Method Get -Uri $metaUrl -Headers $headers -TimeoutSec 60
-      $blob=Invoke-RestMethod -Method Get -Uri ([string]$meta.git_url) -Headers $headers -TimeoutSec 60
-      [IO.File]::WriteAllBytes($temp,[Convert]::FromBase64String(($blob.content -replace '\s','')))
-    }
-    if(-not (Test-Path -LiteralPath $temp) -or (Get-Item -LiteralPath $temp).Length -le 0){ throw ('Empty download: '+$item.File) }
-    $source=[IO.File]::ReadAllText($temp)
-    foreach($marker in $item.Markers){ if(-not $source.Contains($marker)){ throw ($item.File+' source validation failed: '+$marker) } }
-    if($item.File -eq 'btc_liquidity_hunter_1_0.py'){
-      foreach($forbidden in @('coinglass','coinglass.com','CoinGlassBrowserFeed','webbrowser','subprocess.Popen','LiquidityHeatmap/BTC')){
-        if($source.IndexOf($forbidden,[StringComparison]::OrdinalIgnoreCase) -ge 0){
-          throw ('Desktop application still contains retired CoinGlass/browser code: '+$forbidden)
-        }
-      }
-    }
-    $staged.Add([pscustomobject]@{Item=$item;Temp=$temp;Target=$target;Backup=$backup;HadOriginal=(Test-Path -LiteralPath $target)})
-    Write-Host ($item.Name+' source validation passed') -ForegroundColor Green
-  }
+$scriptMarker = 'BTC_LIQUIDITY_HUNTER_UPDATER_V2'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-  foreach($entry in $staged){ if($entry.HadOriginal){ Copy-Item -LiteralPath $entry.Target -Destination $entry.Backup -Force } }
-  try {
-    foreach($entry in $staged){ Move-Item -LiteralPath $entry.Temp -Destination $entry.Target -Force }
-    foreach($entry in $staged){
-      $installed=[IO.File]::ReadAllText($entry.Target)
-      foreach($marker in $entry.Item.Markers){ if(-not $installed.Contains($marker)){ throw ($entry.Item.File+' installed validation failed: '+$marker) } }
-      if($entry.Item.File -eq 'btc_liquidity_hunter_1_0.py'){
-        foreach($forbidden in @('coinglass','coinglass.com','CoinGlassBrowserFeed','webbrowser','subprocess.Popen','LiquidityHeatmap/BTC')){
-          if($installed.IndexOf($forbidden,[StringComparison]::OrdinalIgnoreCase) -ge 0){
-            throw ('Installed desktop application still contains retired CoinGlass/browser code: '+$forbidden)
-          }
-        }
-      }
-    }
-  } catch {
-    foreach($entry in $staged){
-      if(Test-Path -LiteralPath $entry.Backup){ Move-Item -LiteralPath $entry.Backup -Destination $entry.Target -Force }
-      elseif((-not $entry.HadOriginal) -and (Test-Path -LiteralPath $entry.Target)){ Remove-Item -LiteralPath $entry.Target -Force }
-    }
-    throw
-  }
-  # Stop only Chromium processes launched with the retired dedicated CoinGlass profile.
-  # Do not close the user's normal Chrome/Edge windows or unrelated browser sessions.
-  $legacyBrowserProcesses=@(Get-CimInstance Win32_Process | Where-Object {
-    $_.Name -in @('chrome.exe','msedge.exe','chromium.exe') -and
-    $_.CommandLine -and
-    $_.CommandLine.IndexOf('coinglass_browser_profile',[StringComparison]::OrdinalIgnoreCase) -ge 0
-  })
-  foreach($browserProcess in $legacyBrowserProcesses){
-    try {
-      Stop-Process -Id $browserProcess.ProcessId -Force -ErrorAction Stop
-      Write-Host ('Closed obsolete CoinGlass browser process PID '+$browserProcess.ProcessId) -ForegroundColor Green
-    } catch {
-      Write-Warning ('Could not close old CoinGlass browser PID '+$browserProcess.ProcessId+': '+$_.Exception.Message)
-    }
-  }
-  if($legacyBrowserProcesses.Count -gt 0){ Start-Sleep -Milliseconds 700 }
-
-  # Remove obsolete CoinGlass browser integration and its dedicated local browser profile.
-    $obsoletePath=Join-Path $root 'coinglass_browser.py'
-  if(Test-Path -LiteralPath $obsoletePath){
-    Remove-Item -LiteralPath $obsoletePath -Force
-    Write-Host 'Removed obsolete CoinGlass browser integration.' -ForegroundColor Green
-  }
-  $profileRoot=$env:LOCALAPPDATA
-  if($profileRoot){
-    $profilePath=Join-Path $profileRoot 'BTC_Liquidity_Hunter\coinglass_browser_profile'
-    if(Test-Path -LiteralPath $profilePath){
-      Remove-Item -LiteralPath $profilePath -Recurse -Force
-      Write-Host 'Removed dedicated CoinGlass browser profile.' -ForegroundColor Green
-    }
-  }
-
-  # Remove the retired Binance REST-derived Wall Events module from existing local folders.
-  $obsoletePath=Join-Path $root 'wall_events.py'
-  if(Test-Path -LiteralPath $obsoletePath){
-    try {
-      Remove-Item -LiteralPath $obsoletePath -Force
-      Write-Host 'Removed obsolete wall_events.py (Binance REST-derived Wall Events disabled).' -ForegroundColor Green
-    } catch {
-      Write-Warning ('Could not remove obsolete wall_events.py: '+$_.Exception.Message)
-    }
-  }
-  Write-Host 'UPDATE COMPLETED SUCCESSFULLY' -ForegroundColor Green
-} catch {
-  foreach($entry in $staged){ if(Test-Path -LiteralPath $entry.Temp){ Remove-Item -LiteralPath $entry.Temp -Force } }
-  Write-Host ('UPDATE FAILED: '+$_.Exception.Message) -ForegroundColor Red
-  exit 1
+if ([string]::IsNullOrWhiteSpace($InstallRoot)) {
+    $InstallRoot = (Get-Location).Path
 }
+$root = [IO.Path]::GetFullPath($InstallRoot)
+if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+    throw ('Install folder does not exist: ' + $root)
+}
+
+Write-Host ('Target install folder: ' + $root) -ForegroundColor Cyan
+
+$workRoot = Join-Path $env:TEMP ('BTC_Liquidity_Hunter_Update_' + [guid]::NewGuid().ToString('N'))
+$extractRoot = Join-Path $workRoot 'extract'
+$stageRoot = Join-Path $workRoot 'stage'
+$archive = $ArchivePath
+$backupDir = $null
+$changed = New-Object System.Collections.Generic.List[object]
+$exitCode = 0
+
+try {
+    New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
+
+    # Refuse to replace files while this installation is still running.
+    try {
+        $running = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.Name -in @('python.exe', 'pythonw.exe', 'py.exe') -and
+            $_.CommandLine -and
+            $_.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            $_.CommandLine -match 'btc_liquidity_hunter_1_0\.py'
+        })
+    } catch {
+        throw ('Could not verify whether the app is closed. Close BTC Liquidity Hunter and retry. Details: ' + $_.Exception.Message)
+    }
+    if ($running.Count -gt 0) {
+        throw 'BTC Liquidity Hunter is running. Close the app before updating.'
+    }
+
+    if ([string]::IsNullOrWhiteSpace($archive)) {
+        $archive = Join-Path $workRoot 'repository.zip'
+        $headers = @{
+            'Cache-Control' = 'no-cache'
+            'Pragma' = 'no-cache'
+            'User-Agent' = 'BTC-Liquidity-Hunter-Updater'
+        }
+        $nonce = [guid]::NewGuid().ToString('N')
+        $urls = @(
+            ('https://codeload.github.com/dkmbm11-pixel/2/zip/refs/heads/main?nocache=' + $nonce),
+            ('https://github.com/dkmbm11-pixel/2/archive/refs/heads/main.zip?nocache=' + $nonce)
+        )
+        $downloaded = $false
+        foreach ($url in $urls) {
+            try {
+                Write-Host 'Downloading one consistent repository snapshot...'
+                Invoke-WebRequest -UseBasicParsing -Uri $url -Headers $headers -OutFile $archive -TimeoutSec 120
+                if ((Test-Path -LiteralPath $archive) -and (Get-Item -LiteralPath $archive).Length -gt 10000) {
+                    $downloaded = $true
+                    break
+                }
+                throw 'Repository archive is empty or unexpectedly small.'
+            } catch {
+                Write-Warning ('Archive source failed: ' + $_.Exception.Message)
+                if (Test-Path -LiteralPath $archive) {
+                    Remove-Item -LiteralPath $archive -Force
+                }
+            }
+        }
+        if (-not $downloaded) {
+            throw 'Could not download the repository archive from GitHub.'
+        }
+    } elseif (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+        throw ('Bootstrap archive does not exist: ' + $archive)
+    }
+
+    if (-not (Test-Path -LiteralPath $extractRoot)) {
+        New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+    }
+    Expand-Archive -LiteralPath $archive -DestinationPath $extractRoot -Force
+    $sourceFolders = @(Get-ChildItem -LiteralPath $extractRoot -Directory)
+    if ($sourceFolders.Count -ne 1) {
+        throw 'GitHub archive has an unexpected folder structure.'
+    }
+    $sourceRoot = $sourceFolders[0].FullName
+
+    $manifestPath = Join-Path $sourceRoot 'update_manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw 'update_manifest.json is missing from the repository archive.'
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.schema_version -ne 1) {
+        throw 'Unsupported update manifest version.'
+    }
+
+    $payloadFiles = @($manifest.payload_files | ForEach-Object { [string]$_ })
+    $pythonFiles = @($manifest.python_files | ForEach-Object { [string]$_ })
+    if ($payloadFiles.Count -lt 8 -or $pythonFiles.Count -lt 1) {
+        throw 'Update manifest is incomplete.'
+    }
+    if (@($payloadFiles | Sort-Object -Unique).Count -ne $payloadFiles.Count) {
+        throw 'Update manifest contains duplicate file names.'
+    }
+    if ($payloadFiles -notcontains [string]$manifest.app_entry) {
+        throw 'Application entry point is not in the update payload.'
+    }
+    if ($payloadFiles -notcontains [string]$manifest.test_entry) {
+        throw 'Self-test entry point is not in the update payload.'
+    }
+
+    foreach ($relative in $payloadFiles) {
+        if ([IO.Path]::GetFileName($relative) -ne $relative -or
+            $relative -match '[/\\]' -or
+            [string]::IsNullOrWhiteSpace($relative)) {
+            throw ('Unsafe path in update manifest: ' + $relative)
+        }
+        $source = Join-Path $sourceRoot $relative
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw ('Required update file is missing: ' + $relative)
+        }
+        if ((Get-Item -LiteralPath $source).Length -le 0) {
+            throw ('Required update file is empty: ' + $relative)
+        }
+    }
+    foreach ($relative in $pythonFiles) {
+        if ($payloadFiles -notcontains $relative) {
+            throw ('Python validation file is not in payload: ' + $relative)
+        }
+    }
+
+    $appSource = Get-Content -LiteralPath (Join-Path $sourceRoot $manifest.app_entry) -Raw -Encoding UTF8
+    foreach ($forbidden in @('coinglass.com', 'CoinGlassBrowserFeed', 'LiquidityHeatmap/BTC')) {
+        if ($appSource.IndexOf($forbidden, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw ('The downloaded app contains retired integration code: ' + $forbidden)
+        }
+    }
+
+    # Locate the same supported Python range used by the desktop launcher.
+    $pythonCommand = $null
+    $pythonPrefix = @()
+    $pyLauncher = Get-Command 'py.exe' -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        foreach ($version in @('3.14', '3.13', '3.12', '3.11')) {
+            $versionArg = '-' + $version
+            & $pyLauncher.Source $versionArg -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+            if ($LASTEXITCODE -eq 0) {
+                $pythonCommand = $pyLauncher.Source
+                $pythonPrefix = @($versionArg)
+                break
+            }
+        }
+    }
+    if (-not $pythonCommand) {
+        $pythonExe = Get-Command 'python.exe' -ErrorAction SilentlyContinue
+        if ($pythonExe) {
+            & $pythonExe.Source -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+            if ($LASTEXITCODE -eq 0) {
+                $pythonCommand = $pythonExe.Source
+            }
+        }
+    }
+    if (-not $pythonCommand) {
+        throw 'Python 3.11-3.14 64-bit was not found. Install the supported Python version and retry.'
+    }
+
+    New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
+    foreach ($relative in $payloadFiles) {
+        Copy-Item -LiteralPath (Join-Path $sourceRoot $relative) -Destination (Join-Path $stageRoot $relative) -Force
+    }
+
+    $pythonPaths = @($pythonFiles | ForEach-Object { Join-Path $stageRoot $_ })
+    $compileArgs = @()
+    $compileArgs += $pythonPrefix
+    $compileArgs += @('-m', 'py_compile')
+    $compileArgs += $pythonPaths
+    Write-Host 'Checking Python syntax before installing...'
+    & $pythonCommand @compileArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Python syntax validation failed. No application files were changed.'
+    }
+
+    # Run the offline test suite when the existing Python environment has runtime dependencies.
+    & $pythonCommand @pythonPrefix -c 'import tkinter,websocket' *> $null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host 'Running offline self-tests before installing...'
+        Push-Location $stageRoot
+        try {
+            & $pythonCommand @pythonPrefix -m unittest -q self_test
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Offline self-tests failed. No application files were changed.'
+            }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Warning 'Local self-tests skipped because tkinter or websocket-client is not installed. Python syntax validation passed.'
+    }
+
+    $backupRoot = Join-Path $root 'update_backups'
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+    $backupDir = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd_HHmmss_fff')
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+
+    # Stage each replacement on the same drive as the destination, then keep a restorable copy.
+    foreach ($relative in $payloadFiles) {
+        $source = Join-Path $stageRoot $relative
+        $target = Join-Path $root $relative
+        $tempTarget = $target + '.update.tmp'
+        $backup = Join-Path $backupDir $relative
+        $hadOriginal = Test-Path -LiteralPath $target -PathType Leaf
+        $record = [pscustomobject]@{
+            Target = $target
+            TempTarget = $tempTarget
+            Backup = $backup
+            HadOriginal = $hadOriginal
+            File = $relative
+        }
+        $changed.Add($record)
+        if ($hadOriginal) {
+            Copy-Item -LiteralPath $target -Destination $backup -Force
+        }
+        Copy-Item -LiteralPath $source -Destination $tempTarget -Force
+        Move-Item -LiteralPath $tempTarget -Destination $target -Force
+    }
+
+    # Verify every installed payload file after replacement.
+    foreach ($relative in $payloadFiles) {
+        $target = Join-Path $root $relative
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-Item -LiteralPath $target).Length -le 0) {
+            throw ('Installed file validation failed: ' + $relative)
+        }
+    }
+
+    # Retain the three latest rollback folders.
+    $oldBackups = @(Get-ChildItem -LiteralPath $backupRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -Skip 3)
+    foreach ($oldBackup in $oldBackups) {
+        Remove-Item -LiteralPath $oldBackup.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # Remove only retired project integrations after a successful install.
+    foreach ($obsoleteName in @('coinglass_browser.py', 'wall_events.py')) {
+        $obsoletePath = Join-Path $root $obsoleteName
+        if (Test-Path -LiteralPath $obsoletePath -PathType Leaf) {
+            Remove-Item -LiteralPath $obsoletePath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $profileRoot = $env:LOCALAPPDATA
+    if ($profileRoot) {
+        $profilePath = Join-Path $profileRoot 'BTC_Liquidity_Hunter\coinglass_browser_profile'
+        if (Test-Path -LiteralPath $profilePath -PathType Container) {
+            Remove-Item -LiteralPath $profilePath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Write-Host 'UPDATE COMPLETED SUCCESSFULLY' -ForegroundColor Green
+    Write-Host ('Backup saved to: ' + $backupDir) -ForegroundColor Cyan
+} catch {
+    $exitCode = 1
+    Write-Host ('UPDATE FAILED: ' + $_.Exception.Message) -ForegroundColor Red
+    if ($changed.Count -gt 0) {
+        Write-Warning 'Restoring the previous application files...'
+        for ($index = $changed.Count - 1; $index -ge 0; $index--) {
+            $record = $changed[$index]
+            try {
+                if ($record.HadOriginal -and (Test-Path -LiteralPath $record.Backup -PathType Leaf)) {
+                    Copy-Item -LiteralPath $record.Backup -Destination $record.Target -Force
+                } elseif (-not $record.HadOriginal -and (Test-Path -LiteralPath $record.Target -PathType Leaf)) {
+                    Remove-Item -LiteralPath $record.Target -Force
+                }
+                if (Test-Path -LiteralPath $record.TempTarget) {
+                    Remove-Item -LiteralPath $record.TempTarget -Force
+                }
+            } catch {
+                Write-Warning ('Rollback failed for ' + $record.File + ': ' + $_.Exception.Message)
+            }
+        }
+        Write-Host 'Rollback attempted. Check update_backups if manual recovery is needed.' -ForegroundColor Yellow
+    }
+} finally {
+    if ($workRoot -and (Test-Path -LiteralPath $workRoot -PathType Container)) {
+        Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+exit $exitCode
