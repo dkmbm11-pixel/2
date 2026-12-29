@@ -1150,6 +1150,7 @@ class UpdaterTests(unittest.TestCase):
     def test_updater_discovers_python_launcher_commands_registry_and_common_paths(self):
         root = Path(__file__).resolve().parent
         updater = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.ps1").read_text(encoding="utf-8")
+        launcher = (root / "UPDATE_BTC_Liquidity_Hunter_1.0.bat").read_text(encoding="utf-8")
         self.assertIn("Get-Command $commandName -All", updater)
         self.assertIn("where.exe $commandName", updater)
         self.assertIn("$environmentPython = [string]$env:BTC_LH_PYTHON_EXE", updater)
