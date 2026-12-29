@@ -471,13 +471,16 @@ class EngineTests(unittest.TestCase):
         bars5 = make_bars(80, start=50000.0, step=0.0)
         bars15 = make_bars(80, start=50000.0, step=0.0)
         for bar in bars15:
-            bar["high"] = 50100.0
-            bar["low"] = 49900.0
+            bar["high"] = 50030.0
+            bar["low"] = 49970.0
             bar["close"] = 50000.0
             bar["open"] = 50000.0
         bars5[-1]["volume"] = 130.0
         snapshot = {
-            "futures_klines": {"5m": bars5, "15m": bars15, "1m": make_bars(20)},
+            "futures_klines": {
+                "5m": bars5, "15m": bars15,
+                "1m": make_bars(20, start=50000.0, step=0.0),
+            },
             "realtime": {"markets": {}},
         }
         long_side = {"ready": False, "score": 42, "setup": "NONE", "volume_ratio": 1.30}
