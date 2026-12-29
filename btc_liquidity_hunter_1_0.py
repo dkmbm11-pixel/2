@@ -23,6 +23,7 @@ from signal_engine import analyze_market, flow_display_data
 from realtime_stream import BinanceRealtimeStream
 from github_report import (
     GitHubReportError, build_diagnostic_report, upload_diagnostic_report,
+    upload_entry_snapshot,
 )
 
 
@@ -676,6 +677,11 @@ class LiquidityHunterApp:
             history_header, text="Xem snapshot", command=self._view_entry_snapshot
         )
         self.entry_history_view_button.pack(side="right", padx=(0, 4))
+        self.entry_snapshot_upload_button = ttk.Button(
+            history_header, text="↑ Upload snapshot",
+            command=self._upload_entry_snapshot,
+        )
+        self.entry_snapshot_upload_button.pack(side="right", padx=(0, 4))
         self.entry_history_clear_button = ttk.Button(
             history_header, text="Xóa lịch sử", command=self._clear_entry_history
         )
@@ -1157,13 +1163,114 @@ class LiquidityHunterApp:
             command=lambda: self._copy_entry_snapshot(raw_snapshot),
         ).pack(side="right")
 
-    def _copy_entry_snapshot(self, value):
+    def _upload_entry_snapshot(self):
+        selected = self.entry_history_tree.selection()
+        if not selected:
+            messagebox.showinfo("Upload snapshot", "Chọn một dòng ENTRY HISTORY trước.")
+            return
+        record = self.entry_history_by_iid.get(selected[0])
+        if not record:
+            messagebox.showwarning("Upload snapshot", "Không tìm thấy dữ liệu của dòng đã chọn.")
+            return
+        raw_snapshot = record.get("snapshot_json") or ""
+        if not raw_snapshot:
+            messagebox.showinfo(
+                "Snapshot chưa có",
+                "Dòng lịch sử cũ không có dữ liệu Binance tại thời điểm vào lệnh. "
+                "Chỉ snapshot của ENTRY mới được tạo từ phiên bản này mới upload được.",
+            )
+            return
         try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(value)
-            self._set_status("Đã copy ENTRY snapshot JSON.", good=True)
-        except tk.TclError as exc:
-            messagebox.showerror("Không copy được snapshot", str(exc))
+            snapshot_data = json.loads(raw_snapshot)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            messagebox.showerror("Snapshot lỗi", str(exc))
+            return
+
+        confirmed = messagebox.askyesno(
+            "Upload ENTRY snapshot lên GitHub",
+            "Chỉ upload snapshot của dòng đang chọn vào repo dkmbm11-pixel/2 "
+            "trong thư mục snapshots/btc-liquidity-hunter/. "
+            "Repo có thể ở chế độ công khai. Snapshot không chứa API key hoặc GitHub token.\n\n"
+            "Bạn xác nhận upload?",
+        )
+        if not confirmed:
+            return
+        try:
+            token = load_github_token()
+        except CredentialStoreError as exc:
+            messagebox.showerror("GitHub credential", str(exc))
+            return
+        if not token:
+            token = simpledialog.askstring(
+                "GitHub upload token",
+                "Nhập GitHub Fine-grained Personal Access Token.\n"
+                "Chỉ cấp quyền Contents: Read and write cho repo dkmbm11-pixel/2.\n"
+                "Không nhập Binance API Key ở đây.",
+                show="*",
+                parent=self.root,
+            )
+            if not token:
+                return
+            token = token.strip()
+            try:
+                save_github_token(token)
+            except CredentialStoreError as exc:
+                messagebox.showerror("Không thể lưu GitHub token", str(exc))
+                return
+
+        entry_metadata = {
+            key: record.get(key)
+            for key in (
+                "timestamp", "direction", "setup", "entry",
+                "stop_loss", "tp1", "tp2", "score",
+            )
+        }
+        secrets = [self.market_data.api_key, token]
+        self.entry_snapshot_upload_button.configure(
+            state="disabled", text="↑ Uploading..."
+        )
+        worker = threading.Thread(
+            target=self._upload_entry_snapshot_worker,
+            args=(snapshot_data, entry_metadata, token, secrets),
+            daemon=True,
+        )
+        worker.start()
+
+    def _upload_entry_snapshot_worker(self, snapshot_data, entry_metadata, token, secrets):
+        result = None
+        error = None
+        try:
+            result = upload_entry_snapshot(
+                snapshot_data, entry_metadata, token, secrets=secrets
+            )
+        except GitHubReportError as exc:
+            error = str(exc)
+            if exc.status_code == 401:
+                try:
+                    delete_github_token()
+                except CredentialStoreError:
+                    pass
+        except Exception as exc:
+            error = "%s: %s" % (type(exc).__name__, exc)
+        self.root.after(
+            0, self._upload_entry_snapshot_finished, result, error
+        )
+
+    def _upload_entry_snapshot_finished(self, result, error):
+        self.entry_snapshot_upload_button.configure(
+            state="normal", text="↑ Upload snapshot"
+        )
+        if error:
+            messagebox.showerror("ENTRY snapshot upload failed", error)
+            return
+        if result:
+            self._set_status("Đã upload ENTRY snapshot lên GitHub.", good=True)
+            messagebox.showinfo(
+                "ENTRY snapshot uploaded",
+                "Đã upload snapshot của ENTRY được chọn.\n\nFile: %s\nSize: %s bytes\n\n%s" % (
+                    result.get("path"), result.get("size_bytes"), result.get("url")
+                ),
+            )
 
     def _update_entry_history_count(self):
         if self.entry_history_load_error:
