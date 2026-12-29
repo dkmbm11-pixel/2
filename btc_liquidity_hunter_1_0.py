@@ -213,7 +213,7 @@ class LiquidityHunterApp:
         self.root = root
         self.root.title("BTC Liquidity Hunter 1.0")
         self.root.geometry("1360x900")
-        self.root.minsize(1080, 720)
+        self.root.minsize(1140, 720)
         self.root.configure(bg="#101722")
         self.api_key_load_error = ""
         try:
@@ -325,7 +325,7 @@ class LiquidityHunterApp:
         api_controls = tk.Frame(api_panel, bg="#172231")
         api_controls.pack(fill="x")
         tk.Label(
-            api_controls, text="BINANCE API KEY · TOP TRADER",
+            api_controls, text="API KEY · TOP TRADER",
             bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")
         ).pack(side="left", padx=(7, 5), pady=4)
         self.api_key_var = tk.StringVar(value=self.market_data.api_key)
