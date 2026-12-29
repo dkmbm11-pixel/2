@@ -212,8 +212,8 @@ class LiquidityHunterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("BTC Liquidity Hunter 1.0")
-        self.root.geometry("1220x780")
-        self.root.minsize(980, 680)
+        self.root.geometry("1360x900")
+        self.root.minsize(1080, 720)
         self.root.configure(bg="#101722")
         self.api_key_load_error = ""
         try:
@@ -299,18 +299,36 @@ class LiquidityHunterApp:
                         command=self._toggle_auto_scan).pack(side="left", padx=12)
         tk.Label(controls, text="SIGNAL MODE · XÁC NHẬN THỦ CÔNG · KHÔNG GỬI LỆNH",
                  bg="#101722", fg="#90a3b8", font=("Segoe UI", 8)).pack(side="right")
-        self.auto_trade_button = ttk.Button(controls, text="Auto Trade OFF", state="disabled")
-        self.auto_trade_button.pack(side="right", padx=(0, 10))
 
+        panel_controls = tk.Frame(self.root, bg="#101722")
+        panel_controls.pack(fill="x", padx=14, pady=(0, 4))
+        self.binance_data_visible = True
+        self.binance_panel_toggle_button = ttk.Button(
+            panel_controls, text="Ẩn BINANCE DATA",
+            command=self._toggle_binance_data_panel,
+        )
+        self.binance_panel_toggle_button.pack(side="right")
+
+        content = tk.Frame(self.root, bg="#101722")
+        content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
+        content.grid_columnconfigure(0, weight=3, minsize=560)
+        content.grid_columnconfigure(1, weight=2, minsize=540)
+        content.grid_rowconfigure(0, weight=1)
+
+        market_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        self.market_panel = market_panel
+        market_panel.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        tk.Label(market_panel, text="BINANCE DATA · BTCUSDT", bg="#172231", fg="#dce6f2",
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
         api_panel = tk.Frame(self.root, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        api_panel.pack(fill="x", padx=14, pady=(0, 8))
+        api_panel.pack(fill="x", padx=8, pady=(0, 6))
         tk.Label(api_panel, text="BINANCE API KEY · TOP TRADER",
                  bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")).pack(
-                     side="left", padx=(9, 7), pady=7
+                     side="left", padx=(7, 5), pady=4
                  )
         self.api_key_var = tk.StringVar(value=self.market_data.api_key)
         self.api_key_entry = ttk.Entry(
-            api_panel, textvariable=self.api_key_var, width=42, show="*"
+            api_panel, textvariable=self.api_key_var, width=24, show="*"
         )
         self.api_key_entry.pack(side="left", padx=(0, 6), pady=5)
         self.api_key_entry.bind("<Return>", lambda _event: self._apply_api_key())
@@ -319,11 +337,11 @@ class LiquidityHunterApp:
         )
         self.api_key_reveal_button.pack(side="left", padx=(0, 5), pady=5)
         self.api_key_apply_button = ttk.Button(
-            api_panel, text="Áp dụng", command=self._apply_api_key
+            api_panel, text="Lưu", command=self._apply_api_key
         )
         self.api_key_apply_button.pack(side="left", padx=(0, 5), pady=5)
         self.api_key_clear_button = ttk.Button(
-            api_panel, text="Xóa key", command=self._clear_api_key
+            api_panel, text="Xóa", command=self._clear_api_key
         )
         self.api_key_clear_button.pack(side="left", padx=(0, 8), pady=5)
         if self.api_key_source == "file":
@@ -339,46 +357,6 @@ class LiquidityHunterApp:
             font=("Segoe UI", 8)
         )
         self.api_key_status.pack(side="left", padx=(2, 8), pady=5)
-
-        self.signal_card = tk.Frame(self.root, bg="#172231", highlightbackground="#314357",
-                                    highlightthickness=1)
-        self.signal_card.pack(fill="x", padx=14, pady=(0, 8))
-        top = tk.Frame(self.signal_card, bg="#172231")
-        top.pack(fill="x", padx=12, pady=(7, 3))
-        self.decision_label = tk.Label(top, text="WAIT", bg="#172231", fg="#facc15",
-                                       font=("Segoe UI", 18, "bold"))
-        self.decision_label.pack(side="left")
-        self.score_label = tk.Label(top, text="BEST SCORE —/100", bg="#172231", fg="#b8c7d8",
-                                    font=("Segoe UI", 9, "bold"))
-        self.score_label.pack(side="right")
-        self.signal_details = tk.Label(self.signal_card, text="Chưa có dữ liệu phân tích.",
-                                       bg="#172231", fg="#d5dfeb", justify="left",
-                                       anchor="w", font=("Segoe UI", 9))
-        self.signal_details.pack(fill="x", padx=12, pady=(0, 4))
-        self.early_warning_label = tk.Label(
-            self.signal_card, text="EARLY WARNING · NONE",
-            bg="#172231", fg="#93a7bd", justify="left", anchor="w",
-            font=("Segoe UI", 8, "bold"),
-        )
-        self.early_warning_label.pack(fill="x", padx=12, pady=(0, 2))
-        self.early_warning_details = tk.Label(
-            self.signal_card, text="Chưa có dấu hiệu cấu trúc sớm.",
-            bg="#172231", fg="#aab9c9", justify="left", anchor="w",
-            wraplength=1160, font=("Segoe UI", 8),
-        )
-        self.early_warning_details.pack(fill="x", padx=12, pady=(0, 8))
-
-        content = tk.Frame(self.root, bg="#101722")
-        content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
-        content.grid_columnconfigure(0, weight=3, minsize=560)
-        content.grid_columnconfigure(1, weight=2, minsize=320)
-        content.grid_rowconfigure(0, weight=1)
-
-        market_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        market_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        tk.Label(market_panel, text="BINANCE MARKET DATA · BTCUSDT", bg="#172231", fg="#dce6f2",
-                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
-        market_frame = tk.Frame(market_panel, bg="#172231")
         market_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.market_tree = ttk.Treeview(
             market_frame,
@@ -456,11 +434,42 @@ class LiquidityHunterApp:
                 row_number += 1
 
         score_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
-        score_panel.grid(row=0, column=1, sticky="nsew")
-        tk.Label(score_panel, text="ENTRY SCORE", bg="#172231", fg="#dce6f2",
+        self.entry_core_panel = score_panel
+        score_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
+        tk.Label(score_panel, text="ENTRY CORE · BTCUSDT", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
+        self.signal_card = tk.Frame(score_panel, bg="#172231", highlightbackground="#314357",
+                                    highlightthickness=1)
+        self.signal_card.pack(fill="x", padx=8, pady=(0, 7))
+        top = tk.Frame(self.signal_card, bg="#172231")
+        top.pack(fill="x", padx=12, pady=(7, 3))
+        self.decision_label = tk.Label(top, text="WAIT", bg="#172231", fg="#facc15",
+                                       font=("Segoe UI", 18, "bold"))
+        self.decision_label.pack(side="left")
+        self.score_label = tk.Label(top, text="BEST SCORE —/100", bg="#172231", fg="#b8c7d8",
+                                    font=("Segoe UI", 9, "bold"))
+        self.score_label.pack(side="right")
+        self.signal_details = tk.Label(self.signal_card, text="Chưa có dữ liệu phân tích.",
+                                       bg="#172231", fg="#d5dfeb", justify="left",
+                                       anchor="w", font=("Segoe UI", 9))
+        self.signal_details.pack(fill="x", padx=12, pady=(0, 4))
+        self.early_warning_label = tk.Label(
+            self.signal_card, text="EARLY WARNING · NONE",
+            bg="#172231", fg="#93a7bd", justify="left", anchor="w",
+            font=("Segoe UI", 8, "bold"),
+        )
+        self.early_warning_label.pack(fill="x", padx=12, pady=(0, 2))
+        self.early_warning_details = tk.Label(
+            self.signal_card, text="Chưa có dấu hiệu cấu trúc sớm.",
+            bg="#172231", fg="#aab9c9", justify="left", anchor="w",
+            wraplength=620, font=("Segoe UI", 8),
+        )
+        self.early_warning_details.pack(fill="x", padx=12, pady=(0, 8))
+
+        tk.Label(score_panel, text="ENTRY SCORE", bg="#172231", fg="#dce6f2",
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(3, 4))
         self.score_tree = ttk.Treeview(score_panel, columns=("long", "short"),
-                                       show="headings", height=7)
+                                       show="headings", height=8)
         self.score_tree.heading("long", text="LONG")
         self.score_tree.heading("short", text="SHORT")
         self.score_tree.column("long", width=190, minwidth=150, anchor="w")
@@ -490,7 +499,7 @@ class LiquidityHunterApp:
             history_table_frame,
             columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score"),
             show="headings",
-            height=5,
+            height=8,
         )
         history_columns = (
             ("time", "TIME", 105, "center"),
@@ -547,6 +556,20 @@ class LiquidityHunterApp:
         self.last_scan_label = tk.Label(footer, text="Chưa quét", bg="#101722", fg="#71869d",
                                         font=("Segoe UI", 8))
         self.last_scan_label.pack(side="right")
+
+    def _toggle_binance_data_panel(self):
+        if self.binance_data_visible:
+            self.market_panel.grid_remove()
+            self.entry_core_panel.grid_configure(columnspan=2)
+            self.binance_panel_toggle_button.configure(text="Hiện BINANCE DATA")
+            self.binance_data_visible = False
+        else:
+            self.entry_core_panel.grid_configure(columnspan=1)
+            self.market_panel.grid(
+                row=0, column=1, sticky="nsew", padx=(7, 0)
+            )
+            self.binance_panel_toggle_button.configure(text="Ẩn BINANCE DATA")
+            self.binance_data_visible = True
 
     def _toggle_api_key_visibility(self):
         self.api_key_visible = not self.api_key_visible
