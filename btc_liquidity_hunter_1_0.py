@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
 import sys
 import threading
@@ -52,8 +53,162 @@ def fmt_delta(value):
         return "—"
 
 
-def build_entry_history_record(analysis, timestamp=None):
-    """Build one display record only for a fully emitted ENTRY READY signal."""
+def _json_safe(value):
+    """Convert captured exchange state to strict JSON-compatible values."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return str(value)
+
+
+def _pick_snapshot_fields(row, fields):
+    if not isinstance(row, dict):
+        return {}
+    return {key: row[key] for key in fields if key in row}
+
+
+def build_entry_context_snapshot(snapshot, analysis, captured_at=None):
+    """Capture market inputs, realtime state, candle context and score reasons."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    analysis = analysis if isinstance(analysis, dict) else {}
+    realtime = snapshot.get("realtime") or {}
+    live_markets = realtime.get("markets") or {}
+    flow = flow_display_data(snapshot)
+    ratio_fields = (
+        "longShortRatio", "longAccount", "shortAccount", "timestamp",
+        "change_15m_pct", "change_1h_pct", "sample_count", "source",
+    )
+    oi_row = snapshot.get("open_interest") or {}
+    oi = _pick_snapshot_fields(oi_row, (
+        "current", "change_5m_pct", "change_15m_pct", "change_1h_pct",
+    ))
+    oi_history = oi_row.get("history") or []
+    oi["history_last_13"] = oi_history[-13:] if isinstance(oi_history, list) else []
+    funding_row = snapshot.get("funding") or {}
+    funding = _pick_snapshot_fields(funding_row, (
+        "rate", "mark_price", "index_price", "next_funding_time",
+        "change_since_previous", "change_3_observations", "history_count",
+    ))
+    funding_history = funding_row.get("history") or []
+    funding["history_last_13"] = funding_history[-13:] if isinstance(funding_history, list) else []
+
+    realtime_context = {}
+    for name in ("spot", "futures"):
+        row = live_markets.get(name) or {}
+        depth = row.get("depth") or {}
+        realtime_context[name] = {
+            "connection": _pick_snapshot_fields(row, (
+                "trade_connected", "book_connected", "depth_connected",
+                "trade_fresh", "book_fresh", "depth_fresh",
+                "trade_age_ms", "book_age_ms", "depth_age_ms",
+                "trade_event_time_ms", "book_event_time_ms", "depth_event_time_ms",
+                "depth_synced", "depth_update_id", "depth_coverage", "depth_ready",
+                "price", "best_bid", "best_ask", "bid_qty", "ask_qty",
+                "trade_buffer_span_ms", "trade_buffer_samples",
+                "trade_error", "book_error", "depth_error",
+            )),
+            "delta_windows": {
+                label: _pick_snapshot_fields(row, (
+                    "trade_count_" + label,
+                    "trade_window_coverage_ms_" + label,
+                    "trade_window_duration_ready_" + label,
+                    "trade_window_ready_" + label,
+                    "delta_" + label + "_quote",
+                    "delta_" + label + "_partial_quote",
+                    "delta_" + label + "_source",
+                ))
+                for label in ("1m", "5m", "15m")
+            },
+            "depth_0_5pct": _pick_snapshot_fields(depth, (
+                "mid", "best_bid", "best_ask", "spread_pct",
+                "bid_qty_0_5pct", "ask_qty_0_5pct", "imbalance",
+                "levels_covered_0_5pct", "source",
+            )),
+        }
+
+    candles = {}
+    for market_key, market_name in (
+        ("spot_klines", "spot"), ("futures_klines", "futures"),
+    ):
+        market_rows = snapshot.get(market_key) or {}
+        candles[market_name] = {}
+        for timeframe in ("1d", "4h", "1h", "15m", "5m", "1m"):
+            bars = market_rows.get(timeframe) or []
+            candles[market_name][timeframe] = [
+                _pick_snapshot_fields(bar, (
+                    "open_time_ms", "open", "high", "low", "close",
+                    "volume", "close_time_ms",
+                ))
+                for bar in bars[-2:]
+            ] if isinstance(bars, list) else []
+
+    def score_context(row):
+        return _pick_snapshot_fields(row, (
+            "score", "setup", "ready", "entry", "stop_loss", "tp1", "tp2",
+            "rr", "reasons",
+        ))
+
+    signal = analysis.get("signal") or {}
+    ticker = snapshot.get("ticker_24h") or {}
+    data_quality = snapshot.get("data_quality") or {}
+    context = {
+        "schema_version": 1,
+        "captured_at_utc": captured_at or datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "snapshot_as_of_ms": snapshot.get("as_of_ms"),
+        "symbol": snapshot.get("symbol", "BTCUSDT"),
+        "signal": {
+            "decision": analysis.get("decision"),
+            "bias": analysis.get("bias"),
+            "price": analysis.get("price"),
+            "direction": signal.get("direction"),
+            "setup": signal.get("setup"),
+            "score": signal.get("score"),
+            "min_entry_score": analysis.get("min_entry_score"),
+            "entry_data_ok": analysis.get("entry_data_ok"),
+            "signal_reasons": signal.get("reasons", []),
+            "long": score_context(analysis.get("long")),
+            "short": score_context(analysis.get("short")),
+            "data_quality_issues": analysis.get("data_quality_issues", []),
+        },
+        "price": {
+            "spot_last_price": (live_markets.get("spot") or {}).get("price"),
+            "futures_last_price": (live_markets.get("futures") or {}).get("price"),
+            "change_24h_pct": ticker.get("priceChangePercent"),
+            "quote_volume_24h": ticker.get("quoteVolume"),
+        },
+        "flow": flow,
+        "derivatives": {
+            "open_interest": oi,
+            "funding": funding,
+            "taker_ratio": _pick_snapshot_fields(snapshot.get("taker_ratio"), (
+                "buySellRatio", "timestamp", "change_15m_pct", "change_1h_pct",
+                "sample_count", "source",
+            )),
+            "global_long_short": _pick_snapshot_fields(snapshot.get("global_long_short"), ratio_fields),
+            "top_trader_account": _pick_snapshot_fields(snapshot.get("top_trader_account"), ratio_fields),
+            "top_trader_position": _pick_snapshot_fields(snapshot.get("top_trader_position"), ratio_fields),
+        },
+        "liquidity_realtime": realtime_context,
+        "data_quality": {
+            "critical_ok": snapshot.get("critical_ok"),
+            "ok": data_quality.get("ok"),
+            "missing": snapshot.get("missing_required") or data_quality.get("missing", []),
+            "optional_missing": snapshot.get("optional_missing") or data_quality.get("optional_missing", []),
+            "endpoint_latency_ms": snapshot.get("endpoint_latency_ms") or data_quality.get("endpoint_latency_ms", {}),
+            "errors": snapshot.get("errors", {}),
+        },
+        "candles_last_2": candles,
+    }
+    return _json_safe(context)
+
+
+def build_entry_history_record(analysis, snapshot=None, timestamp=None):
+    """Build an ENTRY row with the exchange context captured at signal time."""
     if not isinstance(analysis, dict) or analysis.get("decision") != "ENTRY READY":
         return None
     signal = analysis.get("signal") or {}
@@ -72,6 +227,12 @@ def build_entry_history_record(analysis, timestamp=None):
         return None
     if not all(math.isfinite(value) and value > 0 for value in prices.values()):
         return None
+    snapshot_json = ""
+    if isinstance(snapshot, dict):
+        snapshot_json = json.dumps(
+            build_entry_context_snapshot(snapshot, analysis),
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        )
     return {
         "timestamp": timestamp or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S"),
         "direction": direction,
@@ -81,6 +242,7 @@ def build_entry_history_record(analysis, timestamp=None):
         "tp1": prices["tp1"],
         "tp2": prices["tp2"],
         "score": score,
+        "snapshot_json": snapshot_json,
     }
 
 
@@ -102,9 +264,10 @@ def entry_history_fingerprint(record):
 
 
 
-ENTRY_HISTORY_FIELDS = (
+ENTRY_HISTORY_LEGACY_FIELDS = (
     "timestamp", "direction", "setup", "entry", "stop_loss", "tp1", "tp2", "score",
 )
+ENTRY_HISTORY_FIELDS = ENTRY_HISTORY_LEGACY_FIELDS + ("snapshot_json",)
 
 
 def entry_history_file_path():
@@ -134,6 +297,14 @@ def _normalize_entry_history_record(record):
     setup = str(record.get("setup") or "—").strip() or "—"
     if not timestamp:
         return None
+    snapshot_json = str(record.get("snapshot_json") or "").strip()
+    if snapshot_json:
+        try:
+            parsed_snapshot = json.loads(snapshot_json)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+        if not isinstance(parsed_snapshot, dict):
+            return None
     return {
         "timestamp": timestamp,
         "direction": direction,
@@ -143,6 +314,7 @@ def _normalize_entry_history_record(record):
         "tp1": prices["tp1"],
         "tp2": prices["tp2"],
         "score": score,
+        "snapshot_json": snapshot_json,
     }
 
 
@@ -153,8 +325,11 @@ def load_entry_history_file(path=None):
         return []
     with target.open("r", newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
-        if reader.fieldnames != list(ENTRY_HISTORY_FIELDS):
+        if reader.fieldnames not in (
+            list(ENTRY_HISTORY_FIELDS), list(ENTRY_HISTORY_LEGACY_FIELDS)
+        ):
             raise ValueError("ENTRY history CSV has an unexpected header.")
+        # Preserve older 8-column records; they simply have no retrospective snapshot.
         records = []
         for line_number, row in enumerate(reader, start=2):
             record = _normalize_entry_history_record(row)
@@ -243,6 +418,7 @@ class LiquidityHunterApp:
             self.entry_history_records = []
             self.entry_history_load_error = str(exc)
         self.entry_history_sequence = 0
+        self.entry_history_by_iid = {}
         self._last_entry_fingerprint = (
             entry_history_fingerprint(self.entry_history_records[0])
             if self.entry_history_records else None
@@ -496,15 +672,20 @@ class LiquidityHunterApp:
             font=("Segoe UI", 7)
         )
         self.entry_history_count_label.pack(side="right", padx=(4, 6))
+        self.entry_history_view_button = ttk.Button(
+            history_header, text="Xem snapshot", command=self._view_entry_snapshot
+        )
+        self.entry_history_view_button.pack(side="right", padx=(0, 4))
         self.entry_history_clear_button = ttk.Button(
             history_header, text="Xóa lịch sử", command=self._clear_entry_history
         )
         self.entry_history_clear_button.pack(side="right")
+        self.entry_history_tree.bind("<Double-1>", lambda _event: self._view_entry_snapshot())
         history_table_frame = tk.Frame(history_panel, bg="#172231")
         history_table_frame.pack(fill="both", expand=True)
         self.entry_history_tree = ttk.Treeview(
             history_table_frame,
-            columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score"),
+            columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score", "context"),
             show="headings",
             height=8,
         )
@@ -517,6 +698,7 @@ class LiquidityHunterApp:
             ("tp1", "TP1", 72, "e"),
             ("tp2", "TP2", 72, "e"),
             ("score", "SCORE", 52, "center"),
+            ("context", "CTX", 42, "center"),
         )
         for column, heading, width, anchor in history_columns:
             self.entry_history_tree.heading(column, text=heading)
@@ -918,8 +1100,70 @@ class LiquidityHunterApp:
                 record["timestamp"], record["direction"], record["setup"],
                 fmt_price(record["entry"]), fmt_price(record["stop_loss"]),
                 fmt_price(record["tp1"]), fmt_price(record["tp2"]), record["score"],
+                "OK" if record.get("snapshot_json") else "—",
             ),
         )
+        self.entry_history_by_iid[iid] = record
+
+    def _view_entry_snapshot(self):
+        selected = self.entry_history_tree.selection()
+        if not selected:
+            messagebox.showinfo("ENTRY snapshot", "Chọn một dòng ENTRY HISTORY trước.")
+            return
+        record = self.entry_history_by_iid.get(selected[0])
+        if not record:
+            messagebox.showwarning("ENTRY snapshot", "Không tìm thấy dữ liệu của dòng đã chọn.")
+            return
+        raw_snapshot = record.get("snapshot_json") or ""
+        if not raw_snapshot:
+            messagebox.showinfo(
+                "ENTRY snapshot chưa có",
+                "Đây là bản ghi lịch sử cũ, được tạo trước khi tool lưu snapshot. "
+                "Không thể khôi phục dữ liệu Binance tại thời điểm đó.",
+            )
+            return
+        try:
+            snapshot_data = json.loads(raw_snapshot)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            messagebox.showerror("ENTRY snapshot lỗi", str(exc))
+            return
+        window = tk.Toplevel(self.root)
+        window.title("ENTRY SNAPSHOT · %s · %s" % (
+            record.get("direction", "—"), record.get("timestamp", "—")
+        ))
+        window.geometry("980x720")
+        window.minsize(720, 520)
+        window.configure(bg="#101722")
+        text_frame = tk.Frame(window, bg="#101722")
+        text_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        body = tk.Text(
+            text_frame, wrap="none", bg="#172231", fg="#dce6f2",
+            insertbackground="#ffffff", relief="flat", font=("Consolas", 9),
+        )
+        y_scroll = ttk.Scrollbar(text_frame, orient="vertical", command=body.yview)
+        x_scroll = ttk.Scrollbar(text_frame, orient="horizontal", command=body.xview)
+        body.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
+        body.grid(row=0, column=0, sticky="nsew")
+        y_scroll.grid(row=0, column=1, sticky="ns")
+        x_scroll.grid(row=1, column=0, sticky="ew")
+        text_frame.grid_rowconfigure(0, weight=1)
+        text_frame.grid_columnconfigure(0, weight=1)
+        body.insert("1.0", json.dumps(snapshot_data, ensure_ascii=False, indent=2, allow_nan=False))
+        body.configure(state="disabled")
+        footer = tk.Frame(window, bg="#101722")
+        footer.pack(fill="x", padx=10, pady=(0, 10))
+        ttk.Button(
+            footer, text="Copy JSON",
+            command=lambda: self._copy_entry_snapshot(raw_snapshot),
+        ).pack(side="right")
+
+    def _copy_entry_snapshot(self, value):
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+            self._set_status("Đã copy ENTRY snapshot JSON.", good=True)
+        except tk.TclError as exc:
+            messagebox.showerror("Không copy được snapshot", str(exc))
 
     def _update_entry_history_count(self):
         if self.entry_history_load_error:
@@ -938,10 +1182,10 @@ class LiquidityHunterApp:
             self._insert_entry_history_row(record)
         self._update_entry_history_count()
 
-    def _record_entry_history(self, analysis):
+    def _record_entry_history(self, snapshot, analysis):
         if self.entry_history_load_error:
             return
-        record = build_entry_history_record(analysis)
+        record = build_entry_history_record(analysis, snapshot=snapshot)
         if record is None:
             return
         fingerprint = entry_history_fingerprint(record)
@@ -952,7 +1196,9 @@ class LiquidityHunterApp:
         self._insert_entry_history_row(record, at_top=True)
         rows = self.entry_history_tree.get_children()
         while len(rows) > self.entry_history_limit:
-            self.entry_history_tree.delete(rows[-1])
+            oldest_iid = rows[-1]
+            self.entry_history_tree.delete(oldest_iid)
+            self.entry_history_by_iid.pop(oldest_iid, None)
             rows = self.entry_history_tree.get_children()
         try:
             save_entry_history_file(self.entry_history_records, self.entry_history_path)
@@ -974,16 +1220,17 @@ class LiquidityHunterApp:
             messagebox.showerror("Không xóa được lịch sử", str(exc))
             return
         self.entry_history_records.clear()
+        self.entry_history_by_iid.clear()
         self.entry_history_tree.delete(*self.entry_history_tree.get_children())
         self.entry_history_load_error = ""
         self.entry_history_file_error = ""
-        current_record = build_entry_history_record(self.last_analysis or {}, timestamp="")
+        current_record = build_entry_history_record(self.last_analysis or {})
         self._last_entry_fingerprint = entry_history_fingerprint(current_record)
         self._update_entry_history_count()
         self._set_status("Đã xóa lịch sử ENTRY và file CSV.", good=True)
 
     def _render(self, snapshot, analysis):
-        self._record_entry_history(analysis)
+        self._record_entry_history(snapshot, analysis)
         decision = analysis.get("decision", "WAIT")
         signal = analysis.get("signal", {})
         direction = signal.get("direction", "—")
