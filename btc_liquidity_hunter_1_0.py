@@ -212,8 +212,8 @@ class LiquidityHunterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("BTC Liquidity Hunter 1.0")
-        self.root.geometry("1360x900")
-        self.root.minsize(1140, 720)
+        self.root.geometry("720x900")
+        self.root.minsize(680, 720)
         self.root.configure(bg="#101722")
         self.api_key_load_error = ""
         try:
@@ -309,24 +309,18 @@ class LiquidityHunterApp:
         )
         self.binance_panel_toggle_button.pack(side="right")
 
-        # BINANCE DATA is a separate floating window; toggling it never resizes ENTRY CORE.
-        self.market_window = tk.Toplevel(self.root)
-        self.market_window.withdraw()
-        self.market_window.title("BINANCE DATA · BTCUSDT")
-        self.market_window.geometry("580x800")
-        self.market_window.minsize(520, 600)
-        self.market_window.configure(bg="#101722")
-        self.market_window.transient(self.root)
-        self.market_window.protocol("WM_DELETE_WINDOW", self._hide_binance_data_panel)
-
+        # Both panels share the same dashboard. DATA is hidden at startup and
+        # the main window expands inline when it is shown; CORE stays 650px wide.
         content = tk.Frame(self.root, bg="#101722")
+        self.content_panel = content
         content.pack(fill="both", expand=True, padx=14, pady=(0, 7))
-        content.grid_columnconfigure(0, weight=1, minsize=560)
+        content.grid_columnconfigure(0, weight=0, minsize=650)
+        content.grid_columnconfigure(1, weight=0, minsize=0)
         content.grid_rowconfigure(0, weight=1)
 
-        market_panel = tk.Frame(self.market_window, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        market_panel = tk.Frame(content, bg="#172231", width=520, highlightbackground="#314357", highlightthickness=1)
         self.market_panel = market_panel
-        market_panel.pack(fill="both", expand=True, padx=8, pady=8)
+        market_panel.grid_propagate(False)
         tk.Label(market_panel, text="BINANCE DATA · BTCUSDT", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
         api_panel = tk.Frame(market_panel, bg="#172231", highlightbackground="#314357", highlightthickness=1)
@@ -381,10 +375,10 @@ class LiquidityHunterApp:
             ("metric_b", "METRIC"), ("value_b", "VALUE"),
         ):
             self.market_tree.heading(column, text=heading)
-        self.market_tree.column("metric_a", width=142, minwidth=105, anchor="w", stretch=True)
-        self.market_tree.column("value_a", width=122, minwidth=95, anchor="e", stretch=True)
-        self.market_tree.column("metric_b", width=142, minwidth=105, anchor="w", stretch=True)
-        self.market_tree.column("value_b", width=122, minwidth=95, anchor="e", stretch=True)
+        self.market_tree.column("metric_a", width=126, minwidth=90, anchor="w", stretch=True)
+        self.market_tree.column("value_a", width=106, minwidth=82, anchor="e", stretch=True)
+        self.market_tree.column("metric_b", width=126, minwidth=90, anchor="w", stretch=True)
+        self.market_tree.column("value_b", width=106, minwidth=82, anchor="e", stretch=True)
         self.market_tree.tag_configure(
             "section", background="#243448", foreground="#93c5fd",
             font=("Segoe UI", 8, "bold")
@@ -445,9 +439,10 @@ class LiquidityHunterApp:
                     self._market_metric_items[right_metric[0]] = (iid, 3)
                 row_number += 1
 
-        score_panel = tk.Frame(content, bg="#172231", highlightbackground="#314357", highlightthickness=1)
+        score_panel = tk.Frame(content, bg="#172231", width=650, highlightbackground="#314357", highlightthickness=1)
         self.entry_core_panel = score_panel
         score_panel.grid(row=0, column=0, sticky="nsew")
+        score_panel.grid_propagate(False)
         tk.Label(score_panel, text="ENTRY CORE · BTCUSDT", bg="#172231", fg="#dce6f2",
                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=(7, 4))
         self.signal_card = tk.Frame(score_panel, bg="#172231", highlightbackground="#314357",
@@ -569,35 +564,36 @@ class LiquidityHunterApp:
                                         font=("Segoe UI", 8))
         self.last_scan_label.pack(side="right")
 
-    def _position_binance_data_window(self):
+    def _resize_main_dashboard(self, width):
         self.root.update_idletasks()
+        x = max(8, self.root.winfo_x())
+        y = max(8, self.root.winfo_y())
+        height = max(720, self.root.winfo_height())
         screen_width = self.root.winfo_screenwidth()
-        screen_height = self.root.winfo_screenheight()
-        width = min(580, max(520, screen_width - 20))
-        height = max(560, min(820, screen_height - 80))
-        root_x = self.root.winfo_rootx()
-        root_y = self.root.winfo_rooty()
-        x = root_x + self.root.winfo_width() - 18
+        width = min(width, max(680, screen_width - 16))
         if x + width > screen_width - 8:
-            x = screen_width - width - 8
-        x = max(8, x)
-        y = min(max(8, root_y + 34), max(8, screen_height - height - 8))
-        self.market_window.geometry("%dx%d+%d+%d" % (width, height, x, y))
+            x = max(8, screen_width - width - 8)
+        self.root.geometry("%dx%d+%d+%d" % (width, height, x, y))
 
     def _hide_binance_data_panel(self):
-        self.market_window.withdraw()
+        self.market_panel.grid_remove()
         self.binance_data_visible = False
         self.binance_panel_toggle_button.configure(text="Hiện BINANCE DATA")
+        self.content_panel.grid_columnconfigure(1, minsize=0)
+        self.root.minsize(680, 720)
+        self._resize_main_dashboard(720)
 
     def _toggle_binance_data_panel(self):
         if self.binance_data_visible:
             self._hide_binance_data_panel()
             return
-        self._position_binance_data_window()
-        self.market_window.deiconify()
-        self.market_window.lift()
+        self.content_panel.grid_columnconfigure(1, minsize=520)
+        self.market_panel.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         self.binance_data_visible = True
         self.binance_panel_toggle_button.configure(text="Ẩn BINANCE DATA")
+        screen_width = self.root.winfo_screenwidth()
+        self.root.minsize(min(1180, screen_width - 16), 720)
+        self._resize_main_dashboard(1220)
 
     def _toggle_api_key_visibility(self):
         self.api_key_visible = not self.api_key_visible
