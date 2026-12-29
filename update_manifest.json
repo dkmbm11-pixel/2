@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "app_version": "1.0.0",
+  "app_entry": "btc_liquidity_hunter_1_0.py",
+  "test_entry": "self_test.py",
+  "payload_files": [
+    "update_manifest.json",
+    "README.md",
+    "requirements.txt",
+    "realtime_stream.py",
+    "market_data.py",
+    "signal_engine.py",
+    "credential_store.py",
+    "github_report.py",
+    "btc_liquidity_hunter_1_0.py",
+    "self_test.py",
+    "START_BTC_Liquidity_Hunter_1.0.bat",
+    "UPDATE_BTC_Liquidity_Hunter_1.0.bat",
+    "UPDATE_BTC_Liquidity_Hunter_1.0.ps1"
+  ],
+  "python_files": [
+    "realtime_stream.py",
+    "market_data.py",
+    "signal_engine.py",
+    "credential_store.py",
+    "github_report.py",
+    "btc_liquidity_hunter_1_0.py",
+    "self_test.py"
+  ]
+}
