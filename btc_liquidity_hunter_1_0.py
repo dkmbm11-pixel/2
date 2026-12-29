@@ -24,7 +24,7 @@ from github_report import (
 
 APP_VERSION = "1.0.0"
 APP_ID = "BTC_LIQUIDITY_HUNTER_1_0"
-SCAN_INTERVAL_MS = 60_000
+SCAN_INTERVAL_MS = 10_000
 
 
 def fmt_price(value):
@@ -623,7 +623,7 @@ class LiquidityHunterApp:
     def _auto_tick(self):
         self._timer_id = None
         if self.auto_scan.get():
-            self.request_scan("Lịch tự động 1 phút")
+            self.request_scan("Lịch tự động 10 giây")
         self._schedule_next_scan()
 
     def _render(self, snapshot, analysis):
