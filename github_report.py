@@ -98,7 +98,9 @@ def _realtime_summary(realtime, secrets=()):
         "book_age_ms", "depth_age_ms", "trade_count_1m", "trade_count_5m",
         "delta_1m_quote", "delta_5m_quote", "depth_synced", "depth_ready",
         "depth_coverage", "depth_update_id", "price", "best_bid", "best_ask",
-        "bid_qty", "ask_qty", "trade_error", "book_error", "depth_error",
+        "bid_qty", "ask_qty", "trade_event_time_ms", "book_event_time_ms",
+        "depth_event_time_ms", "trade_received_at_ms", "book_received_at_ms",
+        "depth_received_at_ms", "trade_error", "book_error", "depth_error",
     )
     for name, row in markets.items():
         output["markets"][name] = {
