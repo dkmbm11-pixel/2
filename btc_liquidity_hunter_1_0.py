@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import traceback
+import math
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from datetime import datetime, timezone
@@ -49,6 +50,55 @@ def fmt_delta(value):
         return "—"
 
 
+def build_entry_history_record(analysis, timestamp=None):
+    """Build one display record only for a fully emitted ENTRY READY signal."""
+    if not isinstance(analysis, dict) or analysis.get("decision") != "ENTRY READY":
+        return None
+    signal = analysis.get("signal") or {}
+    direction = signal.get("direction")
+    if direction not in ("LONG", "SHORT"):
+        return None
+    try:
+        prices = {
+            "entry": float(signal.get("entry")),
+            "stop_loss": float(signal.get("stop_loss")),
+            "tp1": float(signal.get("tp1")),
+            "tp2": float(signal.get("tp2")),
+        }
+        score = int(signal.get("score", 0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(value) and value > 0 for value in prices.values()):
+        return None
+    return {
+        "timestamp": timestamp or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S"),
+        "direction": direction,
+        "setup": str(signal.get("setup") or "—"),
+        "entry": prices["entry"],
+        "stop_loss": prices["stop_loss"],
+        "tp1": prices["tp1"],
+        "tp2": prices["tp2"],
+        "score": score,
+    }
+
+
+def entry_history_fingerprint(record):
+    """Stable key used to avoid a duplicate row on every 500ms UI refresh."""
+    if not isinstance(record, dict):
+        return None
+    try:
+        return (
+            record["direction"],
+            record["setup"],
+            round(float(record["entry"]), 1),
+            round(float(record["stop_loss"]), 1),
+            round(float(record["tp1"]), 1),
+            round(float(record["tp2"]), 1),
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def utc_text(ms):
     try:
         return datetime.fromtimestamp(float(ms) / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -81,6 +131,10 @@ class LiquidityHunterApp:
         self.auto_scan = tk.BooleanVar(value=True)
         self.last_snapshot = None
         self.last_analysis = None
+        self.entry_history_records = []
+        self.entry_history_limit = 100
+        self.entry_history_sequence = 0
+        self._last_entry_fingerprint = None
         self.scan_count = 0
         self._timer_id = None
         self._build_ui()
@@ -128,7 +182,7 @@ class LiquidityHunterApp:
             controls, text="↑ Up Report", command=self._upload_report, state="disabled"
         )
         self.upload_report_button.pack(side="left", padx=(8, 0))
-        ttk.Checkbutton(controls, text="Tự quét 1 phút", variable=self.auto_scan,
+        ttk.Checkbutton(controls, text="Tự quét 10 giây", variable=self.auto_scan,
                         command=self._toggle_auto_scan).pack(side="left", padx=12)
         tk.Label(controls, text="SIGNAL MODE · XÁC NHẬN THỦ CÔNG · KHÔNG GỬI LỆNH",
                  bg="#101722", fg="#90a3b8", font=("Segoe UI", 8)).pack(side="right")
@@ -286,7 +340,64 @@ class LiquidityHunterApp:
         self.score_tree.heading("short", text="SHORT")
         self.score_tree.column("long", width=190, minwidth=150, anchor="w")
         self.score_tree.column("short", width=190, minwidth=150, anchor="w")
-        self.score_tree.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.score_tree.pack(fill="x", expand=False, padx=8, pady=(0, 6))
+
+        history_panel = tk.Frame(score_panel, bg="#172231")
+        history_panel.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        history_header = tk.Frame(history_panel, bg="#172231")
+        history_header.pack(fill="x", pady=(0, 4))
+        tk.Label(
+            history_header, text="ENTRY HISTORY · ENTRY READY ONLY",
+            bg="#172231", fg="#dce6f2", font=("Segoe UI", 8, "bold")
+        ).pack(side="left")
+        self.entry_history_count_label = tk.Label(
+            history_header, text="0 / 100 · RAM", bg="#172231", fg="#90a3b8",
+            font=("Segoe UI", 7)
+        )
+        self.entry_history_count_label.pack(side="right", padx=(4, 6))
+        self.entry_history_clear_button = ttk.Button(
+            history_header, text="Xóa lịch sử", command=self._clear_entry_history
+        )
+        self.entry_history_clear_button.pack(side="right")
+        history_table_frame = tk.Frame(history_panel, bg="#172231")
+        history_table_frame.pack(fill="both", expand=True)
+        self.entry_history_tree = ttk.Treeview(
+            history_table_frame,
+            columns=("time", "side", "setup", "entry", "sl", "tp1", "tp2", "score"),
+            show="headings",
+            height=5,
+        )
+        history_columns = (
+            ("time", "TIME", 105, "center"),
+            ("side", "SIDE", 52, "center"),
+            ("setup", "SETUP", 90, "center"),
+            ("entry", "ENTRY", 72, "e"),
+            ("sl", "SL", 72, "e"),
+            ("tp1", "TP1", 72, "e"),
+            ("tp2", "TP2", 72, "e"),
+            ("score", "SCORE", 52, "center"),
+        )
+        for column, heading, width, anchor in history_columns:
+            self.entry_history_tree.heading(column, text=heading)
+            self.entry_history_tree.column(
+                column, width=width, minwidth=width, anchor=anchor, stretch=False
+            )
+        self.entry_history_tree.tag_configure("LONG", foreground="#4ade80")
+        self.entry_history_tree.tag_configure("SHORT", foreground="#fb7185")
+        history_y_scroll = ttk.Scrollbar(
+            history_table_frame, orient="vertical", command=self.entry_history_tree.yview
+        )
+        history_x_scroll = ttk.Scrollbar(
+            history_table_frame, orient="horizontal", command=self.entry_history_tree.xview
+        )
+        self.entry_history_tree.configure(
+            yscrollcommand=history_y_scroll.set, xscrollcommand=history_x_scroll.set
+        )
+        self.entry_history_tree.grid(row=0, column=0, sticky="nsew")
+        history_y_scroll.grid(row=0, column=1, sticky="ns")
+        history_x_scroll.grid(row=1, column=0, sticky="ew")
+        history_table_frame.grid_rowconfigure(0, weight=1)
+        history_table_frame.grid_columnconfigure(0, weight=1)
 
         diagnostics = tk.Frame(self.root, bg="#172231", highlightbackground="#25384c", highlightthickness=1)
         diagnostics.pack(fill="x", padx=14, pady=(0, 5))
@@ -626,7 +737,52 @@ class LiquidityHunterApp:
             self.request_scan("Lịch tự động 10 giây")
         self._schedule_next_scan()
 
+    def _record_entry_history(self, analysis):
+        record = build_entry_history_record(analysis)
+        if record is None:
+            return
+        fingerprint = entry_history_fingerprint(record)
+        if fingerprint is None or fingerprint == self._last_entry_fingerprint:
+            return
+        self._last_entry_fingerprint = fingerprint
+        self.entry_history_records.insert(0, record)
+        if len(self.entry_history_records) > self.entry_history_limit:
+            self.entry_history_records = self.entry_history_records[:self.entry_history_limit]
+        self.entry_history_sequence += 1
+        iid = "entry_%d" % self.entry_history_sequence
+        self.entry_history_tree.insert(
+            "", 0, iid=iid, tags=(record["direction"],),
+            values=(
+                record["timestamp"], record["direction"], record["setup"],
+                fmt_price(record["entry"]), fmt_price(record["stop_loss"]),
+                fmt_price(record["tp1"]), fmt_price(record["tp2"]), record["score"],
+            ),
+        )
+        rows = self.entry_history_tree.get_children()
+        while len(rows) > self.entry_history_limit:
+            self.entry_history_tree.delete(rows[-1])
+            rows = self.entry_history_tree.get_children()
+        self.entry_history_count_label.configure(
+            text="%d / %d · RAM" % (len(self.entry_history_records), self.entry_history_limit)
+        )
+
+    def _clear_entry_history(self):
+        if not messagebox.askyesno(
+            "Xóa lịch sử ENTRY",
+            "Xóa toàn bộ lịch sử ENTRY READY trong phiên chạy hiện tại?",
+        ):
+            return
+        self.entry_history_records.clear()
+        self.entry_history_tree.delete(*self.entry_history_tree.get_children())
+        current_record = build_entry_history_record(self.last_analysis or {}, timestamp="")
+        self._last_entry_fingerprint = entry_history_fingerprint(current_record)
+        self.entry_history_count_label.configure(
+            text="0 / %d · RAM" % self.entry_history_limit
+        )
+        self._set_status("Đã xóa lịch sử ENTRY trong RAM.", good=True)
+
     def _render(self, snapshot, analysis):
+        self._record_entry_history(analysis)
         decision = analysis.get("decision", "WAIT")
         signal = analysis.get("signal", {})
         direction = signal.get("direction", "—")
