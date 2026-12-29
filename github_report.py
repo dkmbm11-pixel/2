@@ -238,6 +238,14 @@ def build_diagnostic_report(snapshot, analysis, app_version="1.0.0", secrets=())
             "decision": analysis.get("decision"),
             "bias": analysis.get("bias"),
             "price": analysis.get("price"),
+            "early_candidate": {
+                key: (analysis.get("early_candidate") or {}).get(key)
+                for key in (
+                    "active", "direction", "stage", "setup", "score",
+                    "live_1m_confirmed", "entry_ready", "reasons",
+                )
+                if key in (analysis.get("early_candidate") or {})
+            },
             "entry_data_ok": analysis.get("entry_data_ok"),
             "signal": {key: signal.get(key) for key in signal_fields if key in signal},
             "long": side_summary("long"),
