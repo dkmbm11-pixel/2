@@ -142,12 +142,29 @@ try {
         }
     }
 
-    # Discover Python the same way as the BAT launcher, then check common install locations.
+    # Prefer the exact interpreter selected by the BAT launcher.
     $pythonCommand = $null
     $pythonPrefix = @()
     $pythonDiagnostics = New-Object System.Collections.Generic.List[string]
     $launcherCandidates = @()
     $executableCandidates = @()
+    $environmentPython = [string]$env:BTC_LH_PYTHON_EXE
+    if (-not [string]::IsNullOrWhiteSpace($environmentPython)) {
+        if (Test-Path -LiteralPath $environmentPython -PathType Leaf) {
+            try {
+                & $environmentPython -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    $pythonCommand = $environmentPython
+                } else {
+                    $pythonDiagnostics.Add(($environmentPython + ' is not Python 3.11-3.14 64-bit.'))
+                }
+            } catch {
+                $pythonDiagnostics.Add(($environmentPython + ' could not be started.'))
+            }
+        } else {
+            $pythonDiagnostics.Add(($environmentPython + ' does not exist.'))
+        }
+    }
 
     foreach ($commandName in @('py', 'py.exe')) {
         try {
@@ -171,19 +188,21 @@ try {
         } catch {}
     }
 
-    foreach ($launcher in $launcherCandidates) {
-        foreach ($version in @('3.14', '3.13', '3.12', '3.11')) {
-            $versionArg = '-' + $version
-            try {
-                & $launcher $versionArg -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
-                if ($LASTEXITCODE -eq 0) {
-                    $pythonCommand = $launcher
-                    $pythonPrefix = @($versionArg)
-                    break
-                }
-            } catch {}
+    if (-not $pythonCommand) {
+        foreach ($launcher in $launcherCandidates) {
+            foreach ($version in @('3.14', '3.13', '3.12', '3.11')) {
+                $versionArg = '-' + $version
+                try {
+                    & $launcher $versionArg -c 'import struct,sys; raise SystemExit(0 if struct.calcsize("P")==8 and (3,11)<=sys.version_info[:2]<(3,15) else 1)' *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        $pythonCommand = $launcher
+                        $pythonPrefix = @($versionArg)
+                        break
+                    }
+                } catch {}
+            }
+            if ($pythonCommand) { break }
         }
-        if ($pythonCommand) { break }
     }
 
     foreach ($commandName in @('python', 'python.exe', 'python3', 'python3.exe')) {
@@ -283,6 +302,10 @@ try {
         }
         throw ('No suitable Python runtime found. Required: Python 3.11-3.14, 64-bit. Detected: ' + $foundText + ' Install Python 3.12 or 3.13 (64-bit) with Tcl/Tk, then retry.')
     }
+
+    $runtimeLabel = $pythonCommand
+    if ($pythonPrefix.Count -gt 0) { $runtimeLabel += ' ' + ($pythonPrefix -join ' ') }
+    Write-Host ('Using Python runtime: ' + $runtimeLabel) -ForegroundColor Cyan
 
     New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
     foreach ($relative in $payloadFiles) {
