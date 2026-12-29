@@ -1187,7 +1187,9 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn('text="Hiện BINANCE DATA"', app)
         self.assertNotIn("auto_trade_button", app)
         self.assertNotIn("Auto Trade OFF", app)
-        self.assertIn('width=24, show="*"', app)
+        self.assertIn('api_panel = tk.Frame(market_panel', app)
+        self.assertIn('market_frame = tk.Frame(market_panel', app)
+        self.assertIn('width=22, show="*"', app)
 
     def test_app_wires_live_inputs_into_engine_and_displays_data_quality(self):
         root = Path(__file__).resolve().parent
