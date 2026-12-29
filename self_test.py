@@ -795,7 +795,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn('self.last_analysis = analyze_market(snapshot)', app)
         self.assertIn('snapshot["depth"][name] = row.get("depth") if row.get("depth_ready") else None', app)
         self.assertIn("MIN_REALTIME_TRADES_1M = 3", engine)
-        self.assertIn("depth order book not sequence-synced", engine)
+        self.assertIn("depth book is not sequence-synced", engine)
         self.assertIn("depth@100ms", stream)
         self.assertIn("data_quality", app)
 
