@@ -8,7 +8,7 @@ $repo='dkmbm11-pixel/2'
 $files=@(
   @{Name='Binance realtime WebSocket stream';File='realtime_stream.py';Markers=@('class BinanceRealtimeStream','SPOT_STREAM_URL','def decode_stream_message')},
   @{Name='Runtime dependencies';File='requirements.txt';Markers=@('websocket-client>=1.8','<2.0')},
-  @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database')},
+  @{Name='Market data collector';File='market_data.py';Markers=@('class BinanceMarketData','def fetch_snapshot','No database','taker_ratio_usable','taker_ratio: latest sample stale (optional; not scored)')},
   @{Name='Encrypted credential store';File='credential_store.py';Markers=@('def save_api_key','def save_github_token','def load_github_token','CryptProtectData','CryptUnprotectData','github_upload_token.dpapi')},
   @{Name='GitHub diagnostic report uploader';File='github_report.py';Markers=@('def build_diagnostic_report','def upload_diagnostic_report','reports/btc-liquidity-hunter','GitHub Contents API')},
   @{Name='Signal engine';File='signal_engine.py';Markers=@('ENGINE_ID = ','def analyze_market','MIN_ENTRY_SCORE = 76')},
