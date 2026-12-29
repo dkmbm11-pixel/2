@@ -4,21 +4,38 @@ param(
 )
 
 $scriptMarker = 'BTC_LIQUIDITY_HUNTER_UPDATER_V2'
-$scriptBuildMarker = 'BTC_LIQUIDITY_HUNTER_UPDATER_V3'
+$scriptBuildMarker = 'BTC_LIQUIDITY_HUNTER_UPDATER_V4'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-if ([string]::IsNullOrWhiteSpace($InstallRoot)) {
-    $InstallRoot = (Get-Location).Path
+Write-Host ('Updater build: ' + $scriptBuildMarker) -ForegroundColor Cyan
+
+# Normalize quoted or trailing-slash paths supplied by older BAT launchers.
+# Prefer the explicit argument, then the install-root environment variable, then the script folder.
+$root = $null
+$rootCandidates = @($InstallRoot, $env:BTC_LH_INSTALL_ROOT, $PSScriptRoot, (Get-Location).Path)
+foreach ($rootCandidate in $rootCandidates) {
+    if ($null -eq $rootCandidate) { continue }
+    $normalizedRoot = ([string]$rootCandidate).Trim()
+    $normalizedRoot = $normalizedRoot.Trim([char]'"').Trim()
+    if ([string]::IsNullOrWhiteSpace($normalizedRoot)) { continue }
+    try {
+        $resolvedRoot = [IO.Path]::GetFullPath($normalizedRoot)
+    } catch {
+        Write-Warning ('Ignoring invalid install path candidate: ' + $normalizedRoot)
+        continue
+    }
+    if (Test-Path -LiteralPath $resolvedRoot -PathType Container) {
+        $root = $resolvedRoot
+        break
+    }
 }
-$root = [IO.Path]::GetFullPath($InstallRoot)
-if (-not (Test-Path -LiteralPath $root -PathType Container)) {
-    throw ('Install folder does not exist: ' + $root)
+if (-not $root) {
+    throw 'Could not resolve the tool install folder from the supplied path, BTC_LH_INSTALL_ROOT, or updater script folder.'
 }
 
 Write-Host ('Target install folder: ' + $root) -ForegroundColor Cyan
-Write-Host ('Updater build: ' + $scriptBuildMarker) -ForegroundColor Cyan
 
 $workRoot = Join-Path $env:TEMP ('BTC_Liquidity_Hunter_Update_' + [guid]::NewGuid().ToString('N'))
 $extractRoot = Join-Path $workRoot 'extract'
