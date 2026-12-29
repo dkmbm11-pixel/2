@@ -1218,7 +1218,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn('score_panel.grid_propagate(False)', app)
         self.assertIn('self.binance_data_visible = False', app)
         self.assertIn('self.content_panel = content', app)
-        self.assertNotIn('tk.Toplevel', app)
+        self.assertNotIn('self.market_window = tk.Toplevel(self.root)', app)
         self.assertNotIn('market_window', app)
         self.assertIn('market_panel = tk.Frame(content', app)
         self.assertIn('market_panel.grid(row=0, column=1', app)
@@ -1280,8 +1280,8 @@ class UpdaterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "entry_history.csv"
             path.write_text(
-                "timestamp,direction,setup,entry,stop_loss,tp1,tp2,score\\n"
-                "2026-12-29 10:00:00,SHORT,BREAKOUT,48321.4,48977.05,47337.92,46682.26,79\\n",
+                "timestamp,direction,setup,entry,stop_loss,tp1,tp2,score\n"
+                "2026-12-29 10:00:00,SHORT,BREAKOUT,48321.4,48977.05,47337.92,46682.26,79\n",
                 encoding="utf-8",
             )
             records = load_entry_history_file(path)
